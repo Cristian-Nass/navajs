@@ -5,6 +5,8 @@ class NavaError extends Error { constructor(m, pos) { super(m); this.pos = pos; 
 const VOID = /^(area|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
 
 const IMPORT = /^import\s*(?:([\w$*\s{},]+?)\s*from\s*)?(["'])([^"'\n]+)\2;?/;
+// Parts of the package that hold state, so they need no look inside.
+const BUILT_IN = { 'navajs/router': { Pages: 'component', path: 'state', query: 'state', loading: 'state', go: 'fn' } };
 const MEMBER = /^(state|derived|load|watch|connect|fn)$/;
 
 // The .nava files that a file imports, as written: ["./cart.nava"]
@@ -24,8 +26,8 @@ async function readModules(src, read) {
   return modules;
 }
 
-function compile(src, { dev = false, loose = false, id = '', modules = {} } = {}) {
-  let i = 0;
+function compile(src, { dev = false, loose = false, id = '', modules = {}, routes = null, base = '/' } = {}) {
+  let i = 0, inSvg = 0;
   const opts = { ecmaVersion: 2022, allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true };
   const fail = (m, p = i) => { throw new NavaError(m, p); };
   const ws = () => { const m = /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/.exec(src.slice(i)); i += m[0].length; };
@@ -60,8 +62,8 @@ function compile(src, { dev = false, loose = false, id = '', modules = {} } = {}
       const local = q.local.name, from = m[3], p = at + q.start;
       if (known.has(local)) fail(`\`${local}\` is already defined.`, p);
       known.add(local);
-      if (!from.endsWith('.nava')) continue;
-      const kinds = modules[from]; // undefined when the other file was not looked at
+      if (!from.endsWith('.nava') && !BUILT_IN[from]) continue;
+      const kinds = BUILT_IN[from] || modules[from]; // undefined when the other file was not looked at
       if (q.type === 'ImportNamespaceSpecifier') { spaces.set(local, { kinds, from }); continue; }
       const wanted = q.type === 'ImportDefaultSpecifier' ? 'default' : q.imported.name;
       if (kinds && !kinds[wanted]) fail(wanted === 'default' ? `${from} has no default export. Import by name: \`import { ${local} } from "${from}"\`` : `\`${wanted}\` is not exported by ${from}.`, p);
@@ -271,8 +273,23 @@ function compile(src, { dev = false, loose = false, id = '', modules = {} } = {}
       }
       if (n.tag === 'children') { hasChildren = true; return '$.slot(children)'; }
       if (/^[A-Z]/.test(n.tag)) return `$.use(${n.tag}${n.attrs.length ? `, { ${n.attrs.map(([k, v]) => `${k}: () => ${v.parts ? '(' + str(v.parts, locals) + ')' + (v.parts.some(x => typeof x !== 'string') ? '()' : '') : obj(E(v, { locals, pure: /^\s*(?:async\s*)?(?:[\w$]+|\([^)]*\))\s*=>/.test(v.code) ? '' : pure }))}`).join(', ')} }` : n.kids.length ? ', {}' : ''}${n.kids.length ? `, () => ${kids(n.kids, ind, locals)}` : ''})`;
+      if (n.tag === 'title' && !n.svg) return `$.title(${str(n.kids.flatMap(k => k.t === 'text' ? k.parts : fail('`title` can only hold text.', n.p)), locals)})`;
+      if (routes && (n.tag === 'a' || n.tag === 'form')) checkLink(n);
       const at = n.attrs.length ? `{ ${n.attrs.map(a => attr(a, locals)).join(', ')} }` : '';
       return `$.el(${JSON.stringify(n.tag)}, ${at || 'null'}${n.kids.length ? ', ' + kids(n.kids, ind, locals) : ''})`;
+    }
+
+    // a href="/abuot" is a mistake the compiler can see, because it knows the pages.
+    function checkLink(n) {
+      const v = n.attrs.find(([k]) => k === (n.tag === 'a' ? 'href' : 'action'))?.[1];
+      if (typeof v?.parts?.[0] !== 'string' || !/^\/(?!\/)/.test(v.parts[0])) return;
+      const to = v.parts.map(x => typeof x === 'string' ? x : '\0').join('').split(/[?#]/)[0].replace(/(.)\/+$/, '$1');
+      const server = n.attrs.some(([k]) => /^(target|rel|download|method)$/.test(k)) || /\.\w+$/.test(to);
+      const parts = to.split('/').slice(1), fits = (a, b) => /^\[/.test(a) || a === b || (b.includes('\0') && new RegExp('^' + b.split('\0').map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(a));
+      const found = routes.some(r => { const own = r.split('/').slice(1), rest = own.findIndex(x => x.startsWith('[...'));
+        return rest >= 0 ? parts.length > rest && own.slice(0, rest).every((x, j) => fits(x, parts[j])) : own.length === parts.length && own.every((x, j) => fits(x, parts[j])); });
+      if (!found && !server) { const shown = to.replaceAll('\0', '{...}'); fail(`There is no page \`${shown}\`. The pages are the files in src/pages. If the server handles this address, add \`rel="external"\`.`, n.p); }
+      if (found && base !== '/') v.parts = [base.replace(/\/$/, '') + v.parts[0], ...v.parts.slice(1)];
     }
 
     // Who changes whom: any cycle in this graph would update forever.
@@ -349,6 +366,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {} } = {}
     while (ws(), src[i] !== '}') { if (i >= src.length) fail('This block is never closed with `}`.', at); list.push(viewNode()); }
     i++; return list;
   }
+
   function viewNode() {
     if (src[i] === '"') return { t: 'text', parts: string() };
     if (src[i] === ';') fail('`;` is not used inside `view`. Remove it.');
@@ -365,7 +383,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {} } = {}
         ws(); const e = k === 'failed' && src[i] !== '{' ? name('a name for the error') : ''; eat('{'); r[k] = { e, kids: nodesUntil() }; }
       i++; return r; }
     if (/^[A-Z]/.test(w)) used.push({ tag: w, p });
-    const n = { t: 'el', tag: w, attrs: [], kids: [] };
+    const n = { t: 'el', tag: w, attrs: [], kids: [], p, svg: inSvg > 0 };
     for (;;) { const s = i; ws(); const m = /^([A-Za-z][\w:-]*)=/.exec(src.slice(i)); if (!m) { i = s; break; }
       if (/^[a-z]/.test(w)) {
         if (m[1] === 'className') fail('Use `class` instead of `className`.');
@@ -373,7 +391,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {} } = {}
       }
       i += m[0].length; if (src[i] === '"') n.attrs.push([m[1], { parts: string() }]); else if (src[i] === '{') n.attrs.push([m[1], pair('{', '}')]); else fail(`Put the value of \`${m[1]}\` between " " or { }.`); }
     inline();
-    if (!VOID.test(w)) { if (src[i] === '"') n.kids.push({ t: 'text', parts: string() }); else if (src[i] === '{') { i++; n.kids = nodesUntil(); } }
+    if (!VOID.test(w)) { if (src[i] === '"') n.kids.push({ t: 'text', parts: string() }); else if (src[i] === '{') { i++; if (w === 'svg') inSvg++; n.kids = nodesUntil(); if (w === 'svg') inSvg--; } }
     return n;
   }
 }

@@ -19,6 +19,10 @@
       "types": "./index.d.ts",
       "default": "./runtime.js"
     },
+    "./router": {
+      "types": "./router.d.ts",
+      "default": "./router.js"
+    },
     "./compiler": {
       "types": "./compiler.d.ts",
       "default": "./compiler.js"

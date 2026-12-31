@@ -1,0 +1,9 @@
+import { products } from "../products.js"
+
+component Products {
+  view {
+    title "Products"
+    h1 "Products"
+    ul { each {products} as p { li { a href="/product/{p.id}" "{p.name}" } } }
+  }
+}

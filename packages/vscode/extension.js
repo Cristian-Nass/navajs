@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const bundled = require('../navajs/compiler.js');
+const { findPages } = require('../navajs/pages.js');
 
 const loaded = new Map();
 
@@ -22,6 +23,15 @@ async function compilerFor(file) {
   }
 }
 
+// The addresses of the app that a file belongs to, so that links can be checked.
+function routesFor(file) {
+  for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (!fs.existsSync(path.join(dir, 'src/pages'))) continue;
+    try { return findPages(dir).pages.map(p => p.route); } catch { return null; }
+  }
+  return null;
+}
+
 exports.activate = context => {
   const problems = vscode.languages.createDiagnosticCollection('nava');
   const timers = new Map();
@@ -37,7 +47,7 @@ exports.activate = context => {
       return open ? open.getText() : fs.existsSync(file) ? fs.promises.readFile(file, 'utf8') : null;
     }) : {};
     if (text !== doc.getText()) return; // Changed meanwhile; a newer check is on its way.
-    try { compile(text, { modules }); problems.delete(doc.uri); }
+    try { compile(text, { modules, routes: isFile ? routesFor(doc.uri.fsPath) : null }); problems.delete(doc.uri); }
     catch (e) {
       const at = doc.positionAt(e.pos || 0);
       const range = doc.getWordRangeAtPosition(at) || new vscode.Range(at, at.translate(0, 1));

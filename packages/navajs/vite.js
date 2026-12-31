@@ -1,15 +1,52 @@
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { copyFile, readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { compile, readModules } from './compiler.js';
+import { findPages } from './pages.js';
+
+const PAGES = 'virtual:nava-pages';
 
 // Turns each .nava file into a JavaScript module.
 // `export component` makes a named export; a file's only export is also its default.
 export default function nava() {
-  let dev = false;
+  let dev = false, root = '', base = '/', out = '', found;
+  const site = () => (found === undefined ? (found = findPages(root)) : found);
   return {
     name: 'nava',
     // One shared runtime, also when a dependency brings its own copy.
     config: () => ({ optimizeDeps: { exclude: ['navajs'] }, resolve: { dedupe: ['navajs'] } }),
-    configResolved(config) { dev = config.command === 'serve' && !config.isProduction; },
+    configResolved(config) {
+      dev = config.command === 'serve' && !config.isProduction;
+      ({ root, base } = config); out = resolve(root, config.build.outDir);
+      if (!base.startsWith('/')) base = '/';
+    },
+    buildStart() { found = undefined; },
+    // A new, removed or renamed page changes the routes.
+    configureServer(server) {
+      const changed = file => {
+        if (!/[\\/]src[\\/]pages[\\/].*\.nava$/.test(file)) return;
+        found = undefined;
+        server.moduleGraph.invalidateAll();
+        server.ws.send({ type: 'full-reload' });
+      };
+      server.watcher.on('add', changed); server.watcher.on('unlink', changed);
+    },
+    resolveId(id) { if (id === PAGES) return '\0' + PAGES; },
+    load(id) {
+      if (id !== '\0' + PAGES) return;
+      const { pages, missing } = site() || this.error('The router needs a folder src/pages with at least index.nava.');
+      const files = new Map();
+      const part = file => { if (!files.has(file)) files.set(file, `p${files.size}`); return files.get(file); };
+      const entry = p => `{ route: ${JSON.stringify(p.route || '')}, ...${part(p.file)}, layouts: [${p.layouts.map(part).join(', ')}] }`;
+      const list = pages.map(entry).join(',\n  '), none = missing ? entry(missing) : 'null';
+      return [...files].map(([file, name]) => `const ${name} = { file: ${JSON.stringify(file)}, load: () => import(${JSON.stringify(file)}) };`).join('\n')
+        + `\nexport const pages = [\n  ${list}\n];\nexport const missing = ${none};`;
+    },
+    // Hosts such as GitHub Pages show 404.html for an address they do not know. Ours starts the app.
+    async writeBundle() {
+      const index = join(out, 'index.html');
+      if (site() && existsSync(index) && !existsSync(join(out, '404.html'))) await copyFile(index, join(out, '404.html'));
+    },
     async transform(src, id) {
       if (!id.split('?')[0].endsWith('.nava')) return;
       const modules = await readModules(src, async path => {
@@ -20,7 +57,7 @@ export default function nava() {
       });
       let r;
       try {
-        r = compile(src, { dev, id, modules });
+        r = compile(src, { dev, id, modules, routes: site()?.pages.map(p => p.route), base });
       } catch (e) {
         if (e.pos == null) throw e;
         const before = src.slice(0, e.pos).split('\n');

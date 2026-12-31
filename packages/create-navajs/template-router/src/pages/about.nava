@@ -1,0 +1,8 @@
+// The file about.nava is the page "/about".
+component About {
+  view {
+    title "About"
+    h1 "About"
+    p "The links are normal links. Nava checks that their pages exist."
+  }
+}

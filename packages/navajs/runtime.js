@@ -180,6 +180,17 @@ function block(pick, render) {
   onDispose(() => cur?.dispose());
   return f;
 }
+// title "About": the name of the page in the browser tab. The last one on the page counts.
+const titles = [];
+let firstTitle;
+function title(v) {
+  firstTitle ??= document.title;
+  const mine = { text: '' }, show = () => { document.title = titles.length ? titles.at(-1).text : firstTitle; };
+  titles.push(mine);
+  effect(() => { mine.text = typeof v === 'function' ? v() : v; show(); });
+  onDispose(() => { titles.splice(titles.indexOf(mine), 1); show(); });
+  return document.createComment('');
+}
 const when = (l, parts) => block(() => l.status, s => parts[s](() => l.error));
 const cond = (test, yes, no) => block(() => !!test(), v => v ? yes() : no ? no() : []);
 function stay(old) {
@@ -267,4 +278,4 @@ function hot(id, Comp) {
   return h.wrapper;
 }
 
-export { state, derived, effect, watch, connect, load, text, el, when, cond, each, use, slot, none, same, search, mount, hot, fresh, sealed };
+export { state, derived, effect, watch, connect, load, text, el, when, cond, each, use, block, title, slot, none, same, search, mount, hot, fresh, sealed };

@@ -48,7 +48,7 @@ The packages are not on npm yet. Until then, with Node 22.12 or newer:
     npm install
     npm run try
 
-This makes a small app in `try-app/` and opens it in your browser. Edit `try-app/src/App.nava` and save.
+This makes a small app in `try-app/` and opens it in your browser. Edit `try-app/src/App.nava` and save. For an app with several pages, use `npm run try router`.
 
 For colors and live errors in VS Code, right-click `try-app/nava-language.vsix` in the file list and choose **Install Extension VSIX**.
 
@@ -117,13 +117,78 @@ Only `cart.nava` can change `items`. Writing `items = []` or `items.push(product
 - In a plain `.js` file, read an imported state with `.value`, as in `items.value`.
 - The check follows `each` and `derived`, but not an object you pass on as a prop. A child component can still change such an object with `bind={item.done}`.
 
+## Pages
+
+Each file in `src/pages` is a page. There is no list of routes to keep up to date.
+
+| File | Address |
+| --- | --- |
+| `index.nava` | `/` |
+| `about.nava` | `/about` |
+| `product/[id].nava` | `/product/7` |
+| `docs/[...rest].nava` | everything under `/docs/` |
+| `404.nava` | an address with no page |
+
+Show them from `main.js`:
+
+```js
+import { mount } from 'navajs';
+import { Pages } from 'navajs/router';
+
+mount(Pages, document.getElementById('app'));
+```
+
+What is in brackets arrives as a prop, and links are normal links:
+
+```
+// src/pages/product/[id].nava
+component Product(id) {
+  load product = getProduct(id)
+
+  view {
+    title "Product {id}"
+    when product {
+      pending { p "Loading..." }
+      failed e { p "{e.message}" }
+      ready { h1 "{product.name}" a href="/about" "About us" }
+    }
+  }
+}
+```
+
+- **Wrong links do not compile.** `href="/abuot"` is an error when there is no such page. Addresses your server handles need `rel="external"`.
+- **`layout.nava`** wraps the pages in its folder, where it says `children`. It stays in place when the page changes. Layouts in inner folders go inside the outer ones.
+- **`title "About"`** in a view sets the name in the browser tab.
+- **Each page is its own file for the browser**, fetched when someone points at a link to it. The page that is open stays until the next one is ready.
+- **Forms work too:** `form action="/search" { input name="q" }` opens `/search?q=...` without a reload.
+- Files that start with a capital letter, such as `src/pages/Card.nava`, are components, not pages.
+
+Read or change the address anywhere:
+
+```
+import { path, query, loading, go } from "navajs/router"
+
+component Tools {
+  view {
+    p "You are at {path}, sorted by {query.sort}"
+    if {loading} { p "One moment..." }
+    button onclick={go("?sort=price")} "Sort by price"
+    button onclick={go(-1)} "Back"
+  }
+}
+```
+
+The router uses the browser's Navigation API, in all major browsers since January 2026. In an older browser, links load the page the normal way.
+
+Your host must answer unknown addresses with `index.html`. The build also writes it as `404.html`, which is enough for GitHub Pages. In a subfolder, set `base: "/my-app/"` in `vite.config.js`; links written as text get it automatically.
+
 ## What is missing
 
-TypeScript inside `.nava` files, source maps, styles that belong to one component, a router, and server rendering.
+TypeScript inside `.nava` files, source maps, styles that belong to one component, and server rendering.
 
 ## What is in this repository
 
-- `packages/navajs`: the compiler, the runtime and the Vite plugin
+- `packages/navajs`: the compiler, the runtime, the router and the Vite plugin
 - `packages/create-navajs`: the command that starts a new app, with the app in `template/`
 - `packages/vscode`: the VS Code extension
 - `tests`: run them with `npm test`

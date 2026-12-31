@@ -1,0 +1,13 @@
+import { path } from "navajs/router"
+
+// Around every page. It stays in place while children changes.
+component Layout {
+  view {
+    nav {
+      a href="/" aria-current={path === "/" ? "page" : null} "Home"
+      a href="/products" aria-current={path.startsWith("/product") ? "page" : null} "Products"
+      a href="/about" aria-current={path === "/about" ? "page" : null} "About"
+    }
+    children
+  }
+}

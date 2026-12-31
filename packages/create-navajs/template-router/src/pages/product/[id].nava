@@ -1,0 +1,16 @@
+import { getProduct } from "../../products.js"
+
+// [id] in the file name arrives as the prop id: "/product/2" gives id "2".
+component Product(id) {
+  load product = getProduct(id)
+
+  view {
+    title "Product {id}"
+    when product {
+      pending { p "Loading..." }
+      failed e { h1 "Oops" p "{e.message}" }
+      ready { h1 "{product.name}" p "{product.price} kr" }
+    }
+    p { a href="/products" "All products" }
+  }
+}

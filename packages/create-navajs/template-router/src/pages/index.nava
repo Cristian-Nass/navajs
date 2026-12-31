@@ -1,0 +1,11 @@
+import Counter from "../Counter.nava"
+
+// The file index.nava is the page "/".
+component Home {
+  view {
+    title "Home"
+    h1 "Hello Nava"
+    Counter start={1}
+    p { "Each file in " code "src/pages" " is a page. Add one and it works." }
+  }
+}

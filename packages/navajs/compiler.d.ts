@@ -23,6 +23,10 @@ export function compile(source: string, options?: {
   id?: string;
   /** The kinds of imported .nava files, by the path as written. See readModules. */
   modules?: Record<string, CompileResult['kinds']>;
+  /** The app's pages, such as ["/", "/product/[id]"]. Links are checked against them. */
+  routes?: string[] | null;
+  /** Where the app lives on the server; put before links to its pages. */
+  base?: string;
 }): CompileResult;
 
 export function readModules(source: string, read: (path: string) => Promise<string | null>): Promise<Record<string, CompileResult['kinds']>>;

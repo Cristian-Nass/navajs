@@ -18,5 +18,7 @@ test('create-navajs makes an app', () => {
   assert.ok(existsSync(join(app, '.gitignore')) && !existsSync(join(app, '_gitignore')));
   assert.ok(!read('index.html').includes('{{'));
   for (const f of readdirSync(join(app, 'src')).filter(f => f.endsWith('.nava'))) compile(read('src/' + f));
+  execFileSync(process.execPath, [bin, 'shop', 'router'], { cwd });
+  assert.ok(existsSync(join(cwd, 'shop/src/pages/product/[id].nava')) && !existsSync(join(cwd, 'shop/src/App.nava')));
   assert.equal(spawnSync(process.execPath, [bin, 'My App'], { cwd }).status, 1, 'refuses a folder with files');
 });
