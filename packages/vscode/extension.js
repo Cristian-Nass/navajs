@@ -28,8 +28,16 @@ exports.activate = context => {
 
   async function check(doc) {
     if (doc.languageId !== 'nava') return;
-    const { compile } = doc.uri.scheme === 'file' ? await compilerFor(doc.uri.fsPath) : bundled;
-    try { compile(doc.getText()); problems.delete(doc.uri); }
+    const isFile = doc.uri.scheme === 'file', text = doc.getText();
+    const { compile, readModules } = isFile ? await compilerFor(doc.uri.fsPath) : bundled;
+    // Look at the imported .nava files too, unsaved changes included.
+    const modules = isFile && readModules ? await readModules(text, async p => {
+      const file = path.resolve(path.dirname(doc.uri.fsPath), p);
+      const open = vscode.workspace.textDocuments.find(d => d.uri.scheme === 'file' && path.relative(d.uri.fsPath, file) === '');
+      return open ? open.getText() : fs.existsSync(file) ? fs.promises.readFile(file, 'utf8') : null;
+    }) : {};
+    if (text !== doc.getText()) return; // Changed meanwhile; a newer check is on its way.
+    try { compile(text, { modules }); problems.delete(doc.uri); }
     catch (e) {
       const at = doc.positionAt(e.pos || 0);
       const range = doc.getWordRangeAtPosition(at) || new vscode.Range(at, at.translate(0, 1));
@@ -37,10 +45,12 @@ exports.activate = context => {
       d.source = 'Nava'; problems.set(doc.uri, [d]);
     }
   }
-  const soon = doc => { const k = doc.uri.toString(); clearTimeout(timers.get(k)); timers.set(k, setTimeout(() => check(doc), 250)); };
+  // A change in one file can cause or fix errors in the files that import it.
+  const all = () => vscode.workspace.textDocuments.forEach(check);
+  const soon = doc => { const k = doc.uri.toString(); clearTimeout(timers.get(k)); timers.set(k, setTimeout(all, 250)); };
   context.subscriptions.push(problems,
     vscode.workspace.onDidOpenTextDocument(check),
-    vscode.workspace.onDidChangeTextDocument(e => soon(e.document)),
+    vscode.workspace.onDidChangeTextDocument(e => e.document.languageId === 'nava' && soon(e.document)),
     vscode.workspace.onDidCloseTextDocument(d => { clearTimeout(timers.get(d.uri.toString())); problems.delete(d.uri); }));
-  vscode.workspace.textDocuments.forEach(check);
+  all();
 };

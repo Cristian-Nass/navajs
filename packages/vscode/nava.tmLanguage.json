@@ -1,37 +1,320 @@
 {
   "scopeName": "source.nava",
-  "patterns": [{ "include": "#comment" }, { "match": "^\\s*import\\b.*$", "name": "meta.import.nava", "captures": { "0": { "patterns": [{ "include": "source.js" }] } } }, { "match": "\\bexport\\b(?=\\s+component\\b)", "name": "keyword.control.nava" }, { "include": "#component" }],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "match": "^\\s*import\\b.*$",
+      "name": "meta.import.nava",
+      "captures": {
+        "0": {
+          "patterns": [
+            {
+              "include": "source.js"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "match": "^\\s*export\\b(?=\\s+(component|state|derived|load|fn)\\b)",
+      "name": "keyword.control.nava"
+    },
+    {
+      "include": "#component"
+    },
+    {
+      "include": "#member"
+    },
+    {
+      "include": "#js"
+    }
+  ],
   "repository": {
-    "comment": { "patterns": [{ "match": "//.*$", "name": "comment.line.double-slash.nava" }, { "begin": "/\\*", "end": "\\*/", "name": "comment.block.nava" }] },
-    "component": {
-      "begin": "\\b(component)\\s+([A-Za-z_$][\\w$]*)\\s*(?:\\(([^)]*)\\))?\\s*(\\{)", "end": "\\}",
-      "beginCaptures": { "1": { "name": "storage.type.nava" }, "2": { "name": "entity.name.type.class.nava" }, "3": { "name": "variable.parameter.nava" }, "4": { "name": "punctuation.section.block.nava" } },
+    "comment": {
       "patterns": [
-        { "include": "#comment" },
-        { "begin": "\\b(view)\\s*(\\{)", "end": "\\}", "beginCaptures": { "1": { "name": "keyword.control.nava" } }, "patterns": [{ "include": "#view" }] },
-        { "begin": "\\b(fn)\\s+([\\w$]+)\\s*\\(([^)]*)\\)\\s*(\\{)", "end": "\\}", "contentName": "meta.embedded.nava", "beginCaptures": { "1": { "name": "storage.type.function.nava" }, "2": { "name": "entity.name.function.nava" }, "3": { "name": "variable.parameter.nava" } }, "patterns": [{ "include": "#js" }] },
-        { "begin": "\\b(watch)\\s+([\\w$,\\s]+?)\\s*(\\{)", "end": "\\}", "contentName": "meta.embedded.nava", "beginCaptures": { "1": { "name": "keyword.control.nava" }, "2": { "name": "variable.other.nava" } }, "patterns": [{ "include": "#js" }] },
-        { "begin": "\\b(connect)\\s*(\\{)", "end": "\\}", "contentName": "meta.embedded.nava", "beginCaptures": { "1": { "name": "keyword.control.nava" } }, "patterns": [{ "match": "\\bcleanup\\b(?=\\s*\\{)", "name": "keyword.control.nava" }, { "include": "#js" }] },
-        { "match": "\\b(state|derived|load)\\s+([\\w$]+)\\s*(=)(?!=)", "captures": { "1": { "name": "storage.type.nava" }, "2": { "name": "variable.other.nava" }, "3": { "name": "keyword.operator.assignment.nava" } } },
-        { "include": "#js" }
+        {
+          "match": "//.*$",
+          "name": "comment.line.double-slash.nava"
+        },
+        {
+          "begin": "/\\*",
+          "end": "\\*/",
+          "name": "comment.block.nava"
+        }
       ]
     },
-    "js": { "patterns": [{ "match": "(?<![.\\w$])(if|else|for|while|do|return|throw|try|catch|finally|switch|case|break|continue|await|async|const|let|var)\\b(?!\\s*:)", "name": "keyword.control.js" }, { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#js" }] }, { "include": "source.js#comment" }, { "include": "source.js#expression" }, { "include": "source.js" }] },
-    "hole": { "begin": "\\{", "end": "\\}", "beginCaptures": { "0": { "name": "punctuation.section.embedded.nava" } }, "endCaptures": { "0": { "name": "punctuation.section.embedded.nava" } }, "contentName": "meta.embedded.nava", "patterns": [{ "include": "#js" }] },
-    "text": { "begin": "\"", "end": "\"", "name": "string.quoted.double.nava", "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.nava" }, { "include": "#hole" }] },
+    "component": {
+      "begin": "\\b(component)\\s+([A-Za-z_$][\\w$]*)\\s*(?:\\(([^)]*)\\))?\\s*(\\{)",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.nava"
+        },
+        "2": {
+          "name": "entity.name.type.class.nava"
+        },
+        "3": {
+          "name": "variable.parameter.nava"
+        },
+        "4": {
+          "name": "punctuation.section.block.nava"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "begin": "\\b(view)\\s*(\\{)",
+          "end": "\\}",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.nava"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#view"
+            }
+          ]
+        },
+        {
+          "include": "#member"
+        },
+        {
+          "include": "#js"
+        }
+      ]
+    },
+    "js": {
+      "patterns": [
+        {
+          "match": "(?<![.\\w$])(if|else|for|while|do|return|throw|try|catch|finally|switch|case|break|continue|await|async|const|let|var)\\b(?!\\s*:)",
+          "name": "keyword.control.js"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#js"
+            }
+          ]
+        },
+        {
+          "include": "source.js#comment"
+        },
+        {
+          "include": "source.js#expression"
+        },
+        {
+          "include": "source.js"
+        }
+      ]
+    },
+    "hole": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.nava"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.nava"
+        }
+      },
+      "contentName": "meta.embedded.nava",
+      "patterns": [
+        {
+          "include": "#js"
+        }
+      ]
+    },
+    "text": {
+      "begin": "\"",
+      "end": "\"",
+      "name": "string.quoted.double.nava",
+      "patterns": [
+        {
+          "match": "\\\\.",
+          "name": "constant.character.escape.nava"
+        },
+        {
+          "include": "#hole"
+        }
+      ]
+    },
     "view": {
       "patterns": [
-        { "include": "#comment" }, { "include": "#text" },
-        { "begin": "\\b(if|each)\\s*(?=\\{)", "end": "(?<=\\})", "beginCaptures": { "1": { "name": "keyword.control.nava" } }, "patterns": [{ "include": "#hole" }] },
-        { "match": "\\b(as)\\s+([\\w$]+)", "captures": { "1": { "name": "keyword.control.nava" }, "2": { "name": "variable.other.nava" } } },
-        { "match": "\\b(when|failed)\\s+([\\w$]+)(?=\\s*\\{)", "captures": { "1": { "name": "keyword.control.nava" }, "2": { "name": "variable.other.nava" } } },
-        { "match": "\\b(else|pending|failed|ready)\\b(?=\\s*(\\{|if\\b))", "name": "keyword.control.nava" },
-        { "begin": "([A-Za-z][\\w:-]*)(=)(?=\\{)", "end": "(?<=\\})", "beginCaptures": { "1": { "name": "entity.other.attribute-name.nava" } }, "patterns": [{ "include": "#hole" }] },
-        { "match": "([A-Za-z][\\w:-]*)(=)(?=\")", "captures": { "1": { "name": "entity.other.attribute-name.nava" } } },
-        { "match": "\\bchildren\\b", "name": "keyword.control.nava" },
-        { "match": "\\b[A-Z][\\w$]*", "name": "support.class.component.nava" },
-        { "match": "\\b[a-z][\\w-]*", "name": "entity.name.tag.nava" },
-        { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#view" }] }
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#text"
+        },
+        {
+          "begin": "\\b(if|each)\\s*(?=\\{)",
+          "end": "(?<=\\})",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.nava"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#hole"
+            }
+          ]
+        },
+        {
+          "match": "\\b(as)\\s+([\\w$]+)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.nava"
+            },
+            "2": {
+              "name": "variable.other.nava"
+            }
+          }
+        },
+        {
+          "match": "\\b(when|failed)\\s+([\\w$]+)(?=\\s*\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.nava"
+            },
+            "2": {
+              "name": "variable.other.nava"
+            }
+          }
+        },
+        {
+          "match": "\\b(else|pending|failed|ready)\\b(?=\\s*(\\{|if\\b))",
+          "name": "keyword.control.nava"
+        },
+        {
+          "begin": "([A-Za-z][\\w:-]*)(=)(?=\\{)",
+          "end": "(?<=\\})",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.other.attribute-name.nava"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#hole"
+            }
+          ]
+        },
+        {
+          "match": "([A-Za-z][\\w:-]*)(=)(?=\")",
+          "captures": {
+            "1": {
+              "name": "entity.other.attribute-name.nava"
+            }
+          }
+        },
+        {
+          "match": "\\bchildren\\b",
+          "name": "keyword.control.nava"
+        },
+        {
+          "match": "\\b[A-Z][\\w$]*",
+          "name": "support.class.component.nava"
+        },
+        {
+          "match": "\\b[a-z][\\w-]*",
+          "name": "entity.name.tag.nava"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#view"
+            }
+          ]
+        }
+      ]
+    },
+    "member": {
+      "patterns": [
+        {
+          "begin": "\\b(fn)\\s+([\\w$]+)\\s*\\(([^)]*)\\)\\s*(\\{)",
+          "end": "\\}",
+          "contentName": "meta.embedded.nava",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.function.nava"
+            },
+            "2": {
+              "name": "entity.name.function.nava"
+            },
+            "3": {
+              "name": "variable.parameter.nava"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#js"
+            }
+          ]
+        },
+        {
+          "begin": "\\b(watch)\\s+([\\w$,\\s]+?)\\s*(\\{)",
+          "end": "\\}",
+          "contentName": "meta.embedded.nava",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.nava"
+            },
+            "2": {
+              "name": "variable.other.nava"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#js"
+            }
+          ]
+        },
+        {
+          "begin": "\\b(connect)\\s*(\\{)",
+          "end": "\\}",
+          "contentName": "meta.embedded.nava",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.nava"
+            }
+          },
+          "patterns": [
+            {
+              "match": "\\bcleanup\\b(?=\\s*\\{)",
+              "name": "keyword.control.nava"
+            },
+            {
+              "include": "#js"
+            }
+          ]
+        },
+        {
+          "match": "\\b(state|derived|load)\\s+([\\w$]+)\\s*(=)(?!=)",
+          "captures": {
+            "1": {
+              "name": "storage.type.nava"
+            },
+            "2": {
+              "name": "variable.other.nava"
+            },
+            "3": {
+              "name": "keyword.operator.assignment.nava"
+            }
+          }
+        }
       ]
     }
   }

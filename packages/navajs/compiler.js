@@ -4,7 +4,27 @@ import * as acorn from 'acorn';
 class NavaError extends Error { constructor(m, pos) { super(m); this.pos = pos; } }
 const VOID = /^(area|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
 
-function compile(src, { dev = false, loose = false } = {}) {
+const IMPORT = /^import\s*(?:([\w$*\s{},]+?)\s*from\s*)?(["'])([^"'\n]+)\2;?/;
+const MEMBER = /^(state|derived|load|watch|connect|fn)$/;
+
+// The .nava files that a file imports, as written: ["./cart.nava"]
+function navaImports(src) {
+  const list = [];
+  for (let i = 0, m; i += /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/.exec(src.slice(i))[0].length, m = IMPORT.exec(src.slice(i)); i += m[0].length) if (m[3].endsWith('.nava')) list.push(m[3]);
+  return list;
+}
+
+// Looks at the imported files, so that compile() knows what is state and what is a function.
+// read(path) gives a file's text, or null. A file with an error counts as not looked at.
+async function readModules(src, read) {
+  const modules = {};
+  for (const path of navaImports(src)) {
+    try { const text = await read(path); if (text != null) modules[path] = compile(text).kinds; } catch { /* It reports its own error. */ }
+  }
+  return modules;
+}
+
+function compile(src, { dev = false, loose = false, id = '', modules = {} } = {}) {
   let i = 0;
   const opts = { ecmaVersion: 2022, allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true };
   const fail = (m, p = i) => { throw new NavaError(m, p); };
@@ -31,26 +51,76 @@ function compile(src, { dev = false, loose = false } = {}) {
 
   const out = [];
   const imports = [], known = new Set(), used = [], names = [], exported = [], starts = [];
-  for (let m; ws(), m = /^import\s*(?:([\w$*\s{},]+?)\s*from\s*)?(["'])[^"'\n]+\2;?/.exec(src.slice(i));) {
+  // Names every component in this file can use: state and functions written outside components, and
+  // the ones imported from other .nava files (those have `from`, and only that file may change them).
+  const globals = new Map(), spaces = new Map(), top = [], shared = [], units = [];
+  for (let m; ws(), m = IMPORT.exec(src.slice(i));) {
     const at = i; i += m[0].length; imports.push(m[0].replace(/;?$/, ';'));
-    js(() => acorn.parse(m[0], { ...opts, sourceType: 'module' }), at).body[0].specifiers.forEach(q => known.add(q.local.name));
+    for (const q of js(() => acorn.parse(m[0], { ...opts, sourceType: 'module' }), at).body[0].specifiers) {
+      const local = q.local.name, from = m[3], p = at + q.start;
+      if (known.has(local)) fail(`\`${local}\` is already defined.`, p);
+      known.add(local);
+      if (!from.endsWith('.nava')) continue;
+      const kinds = modules[from]; // undefined when the other file was not looked at
+      if (q.type === 'ImportNamespaceSpecifier') { spaces.set(local, { kinds, from }); continue; }
+      const wanted = q.type === 'ImportDefaultSpecifier' ? 'default' : q.imported.name;
+      if (kinds && !kinds[wanted]) fail(wanted === 'default' ? `${from} has no default export. Import by name: \`import { ${local} } from "${from}"\`` : `\`${wanted}\` is not exported by ${from}.`, p);
+      const kind = kinds ? kinds[wanted] : wanted === 'default' || /^[A-Z]/.test(wanted) ? 'component' : 'unknown';
+      if (kind !== 'component') globals.set(local, { kind, from });
+    }
   }
   ws(); if (i >= src.length) fail('Start with `component Name { ... }`.');
-  let last;
-  while (ws(), i < src.length) { const p = i; let w = word('`component`');
+  // Everything is read first and compiled after, so the order in a file does not matter.
+  while (ws(), i < src.length) {
+    const p = i; let w = word('`component`');
     const isExport = w === 'export'; if (isExport) w = word('`component`');
-    if (w !== 'component') fail('Only `import` (at the top) and `component` are allowed outside a component.', p); last = component(); starts.push(p); if (isExport) exported.push(last); names.push(last); known.add(last); }
-  for (const q of used) if (!known.has(q.tag)) fail(`Component \`${q.tag}\` was not found. Define it in this file or \`import\` it.`, q.p);
-  if (!exported.length) {
-    if (names.length > 1 && !loose) fail('This file has several components. Write \`export\` before the one other files should get.'.replace(/\\/g, ''), starts.at(-1));
-    exported.push(last);
+    if (w === 'component') { const u = component(); if (known.has(u.cname)) fail(`\`${u.cname}\` is already defined.`, p); names.push(u.cname); starts.push(p); known.add(u.cname); units.push(u); if (isExport) exported.push(u.cname); continue; }
+    if (!MEMBER.test(w)) fail('Only `import` (at the top), `component`, `state`, `derived`, `load`, `watch`, `connect` and `fn` are allowed outside a component.', p);
+    if (isExport && /^(watch|connect)$/.test(w)) fail(`A \`${w}\` has no name, so it cannot be exported.`, p);
+    member(w, p, top, (n, kind, q) => { if (known.has(n)) fail(`\`${n}\` is already defined.`, q); known.add(n); globals.set(n, { kind }); if (isExport) shared.push(n); });
   }
-  return { code: out.join('\n\n'), main: exported.length === 1 ? exported[0] : null, names, exported, imports };
+  for (const q of used) if (!known.has(q.tag)) fail(`Component \`${q.tag}\` was not found. Define it in this file or \`import\` it.`, q.p);
+  if (names.length && !exported.length) {
+    if (names.length > 1 && !loose) fail('This file has several components. Write `export` before the one other files should get.', starts.at(-1));
+    exported.push(names.at(-1));
+  }
+  if (!names.length && !shared.length) fail('Nothing in this file is exported. Write `export` before what other files should get.', top[0].p);
+
+  let topFacts = [], topFns = new Map();
+  if (top.length) {
+    const m = generate({ vars: new Map(), items: top, props: [] });
+    topFacts = m.facts; topFns = m.fns;
+    out.push((dev ? [`$.fresh(${JSON.stringify(id)});`, ...m.L, '$.sealed();'] : m.L).join('\n'));
+  }
+  for (const u of units) {
+    const { L, hasChildren } = generate(u);
+    out.push(`function ${u.cname}(${u.props.length ? `{ ${u.props.map(n => n + ' = $.none').join(', ')} }` : hasChildren ? 'props' : ''}${hasChildren ? ', children' : ''}) {\n  ${L.join('\n  ')}\n}`);
+  }
+  const main = exported.length === 1 ? exported[0] : null;
+  // What other files need to know about each export.
+  const kinds = Object.fromEntries([...exported.map(n => [n, 'component']), ...shared.map(n => [n, globals.get(n).kind]), ...(main ? [['default', 'component']] : [])]);
+  return { code: out.join('\n\n'), main, names, exported, shared, kinds, imports };
+
+  // state, derived, load, fn, watch or connect: the same inside and outside a component.
+  function member(kw, p, items, declare) {
+    if (kw === 'state' || kw === 'derived' || kw === 'load') {
+      const np = (ws(), i), n = name('a name'); eat('='); ws(); const s = i;
+      const node = js(() => acorn.parseExpressionAt(src, i, opts), 0); i = node.end;
+      while (src[i] === ')' ) i++;
+      declare(n, kw, np); items.push({ kw, n, p, code: src.slice(s, i), pos: s });
+      inline(); if (src[i] === ';') i++;
+    } else if (kw === 'fn') {
+      const np = (ws(), i), n = name('a function name'), a = pair('(', ')'), b = pair('{', '}');
+      declare(n, 'fn', np); items.push({ kw, n, p, a, b });
+    } else if (kw === 'watch') {
+      const names = []; do { ws(); const q = i; names.push({ n: name('the name of a value'), p: q }); ws(); } while (src[i] === ',' && ++i);
+      items.push({ kw, names, p, b: pair('{', '}') });
+    } else items.push({ kw, p, b: pair('{', '}') });
+  }
 
   function component() {
     const cname = name('a component name'), at = i, vars = new Map(), items = [];
     if (!/^[A-Z]/.test(cname)) fail('A component name must start with a capital letter.', at - cname.length);
-    let hasChildren = false;
     const declare = (n, kind, p) => { if (n === 'children') fail('`children` is a reserved name.', p); if (vars.has(n)) fail(`\`${n}\` is already defined.`, p); vars.set(n, kind); };
     let props = [];
     ws(); if (src[i] === '(') { const q = pair('(', ')'); props = q.code.split(',').map(s => s.trim()).filter(Boolean); props.forEach(n => declare(n, 'prop', q.pos)); }
@@ -59,25 +129,26 @@ function compile(src, { dev = false, loose = false } = {}) {
     while (ws(), src[i] !== '}') {
       if (i >= src.length) fail(`Component \`${cname}\` is never closed.`, at);
       const p = i, kw = word('a Nava keyword');
-      if (kw === 'state' || kw === 'derived' || kw === 'load') {
-        const np = (ws(), i), n = name('a name'); eat('='); ws(); const s = i;
-        const node = js(() => acorn.parseExpressionAt(src, i, opts), 0); i = node.end;
-        while (src[i] === ')' ) i++;
-        declare(n, kw, np); items.push({ kw, n, p, code: src.slice(s, i), pos: s });
-        inline(); if (src[i] === ';') i++;
-      } else if (kw === 'fn') {
-        const np = (ws(), i), n = name('a function name'), a = pair('(', ')'), b = pair('{', '}');
-        declare(n, 'fn', np); items.push({ kw, n, p, a, b });
-      } else if (kw === 'watch') {
-        const names = []; do { ws(); const q = i; names.push({ n: name('the name of a value'), p: q }); ws(); } while (src[i] === ',' && ++i);
-        items.push({ kw, names, p, b: pair('{', '}') });
-      } else if (kw === 'connect') items.push({ kw, p, b: pair('{', '}') });
+      if (MEMBER.test(kw)) member(kw, p, items, declare);
       else if (kw === 'view') { if (items.some(x => x.kw === 'view')) fail('A component can have only one `view`.', p); items.push({ kw, p, tree: (eat('{'), nodesUntil()) }); }
       else fail(`Unknown word \`${kw}\`. Use state, derived, load, watch, connect, fn or view.`, p);
     }
     i++;
 
-    const reactive = n => vars.has(n) && vars.get(n) !== 'fn';
+    if (!items.some(x => x.kw === 'view')) fail(`Component \`${cname}\` has no \`view\`.`, at);
+    return { cname, vars, items, props };
+  }
+
+  function generate({ vars, items }) {
+    let hasChildren = false;
+    const kindOf = n => vars.has(n) ? vars.get(n) : globals.get(n)?.kind;
+    const owner = n => vars.has(n) ? undefined : globals.get(n)?.from;
+    const space = (n, st) => !vars.has(n) && !st.some(s => s.has(n)) && spaces.get(n);
+    // Names whose value comes out of another file's state: an `each` item or a `derived`.
+    const borrowed = new Map();
+    const foreign = (n, from, q) => fail(`\`${n}\` belongs to ${from}, and only that file can change it. Call one of its functions instead.`, q);
+    const lender = reads => { for (const n of reads) { const from = owner(n) || borrowed.get(n) || (n.includes('.') && spaces.get(n.split('.')[0])?.from); if (from) return from; } };
+    const reactive = n => /^(state|derived|load|prop)$/.test(kindOf(n));
     // Scope-aware rewrite: count -> count.value, unless a local name shadows it.
     function rewrite(code, pos, { locals = [], pure = '', expr = true, watched = [] } = {}) {
       const ast = js(() => {
@@ -96,8 +167,13 @@ function compile(src, { dev = false, loose = false } = {}) {
       const root = n => { while (n.type === 'MemberExpression') n = n.object; return n; };
       const targets = n => n.type === 'Identifier' || n.type === 'MemberExpression' ? [n] : [...(n.elements || []), ...(n.properties || []).map(q => q.value)].filter(Boolean).flatMap(targets);
       const seen = (n, st) => reactive(n) && !st.some(s => s.has(n));
-      function write(n, st, depth) { for (const t of targets(n)) { const r = root(t); if (r.type !== 'Identifier' || !seen(r.name, st)) continue;
-        const k = vars.get(r.name), q = pos + t.start; info.writes.add(r.name); if (!depth && !isAsync) info.syncWrites.add(r.name);
+      function write(n, st, depth) { for (const t of targets(n)) { const r = root(t); if (r.type !== 'Identifier') continue;
+        const q = pos + t.start;
+        if (space(r.name, st)) foreign(code.slice(t.start, t.end), space(r.name, st).from, q);
+        if (borrowed.has(r.name) && !st.slice(1).some(s => s.has(r.name)) && (st[0].has(r.name) || vars.has(r.name)) && (t !== r)) foreign(r.name, borrowed.get(r.name), q);
+        if (!seen(r.name, st)) continue;
+        if (owner(r.name)) foreign(r.name, owner(r.name), q);
+        const k = kindOf(r.name); info.writes.add(r.name); if (!depth && !isAsync) info.syncWrites.add(r.name);
         if (pure) fail(`${pure} only computes, so it cannot change \`${r.name}\`. Move this to a \`fn\`.`, q);
         if (watched.includes(r.name)) fail(`This \`watch\` changes \`${r.name}\`, the value it watches, so it would loop. You probably want \`derived\`.`, q);
         if (t === r && k !== 'state') fail(`\`${r.name}\` is a \`${k}\` and cannot be assigned. Only \`state\` can change.`, q); } }
@@ -108,15 +184,15 @@ function compile(src, { dev = false, loose = false } = {}) {
         const T = n.type, go = (x, s = st, d = depth) => Array.isArray(x) ? x.forEach(y => walk(y, s, d)) : walk(x, s, d);
         if (T === 'Identifier') { 
           if (seen(n.name, st)) { edits.push([n.end, n.end, '.value']); if (!depth && !isAsync) info.reads.add(n.name); }
-          else if (vars.get(n.name) === 'fn' && !st.some(s => s.has(n.name))) { info.calls.add(n.name); }
+          else if (kindOf(n.name) === 'fn' && !st.some(s => s.has(n.name))) { info.calls.add(n.name); }
           return; }
         if (T === 'AwaitExpression' && !depth) { go(n.argument); isAsync = true; return; }
         if (T === 'AssignmentExpression') { write(n.left, st, depth); if (n.operator === '=' && n.left.type === 'Identifier') { if (seen(n.left.name, st)) edits.push([n.left.end, n.left.end, '.value']); go(n.right); return; } }
         if (T === 'UpdateExpression') write(n.argument, st, depth);
         if (T === 'CallExpression' && n.callee.type === 'MemberExpression' && /^(push|pop|shift|unshift|splice|sort|reverse|fill)$/.test(n.callee.property.name)) write(n.callee, st, depth);
-        if (T === 'CallExpression' && n.callee.name === 'reload' && n.arguments[0]?.type === 'Identifier' && vars.get(n.arguments[0].name) === 'load') { edits.push([n.start, n.end, n.arguments[0].name + '.reload()']); return; }
+        if (T === 'CallExpression' && n.callee.name === 'reload' && n.arguments[0]?.type === 'Identifier' && kindOf(n.arguments[0].name) === 'load') { edits.push([n.start, n.end, n.arguments[0].name + '.reload()']); return; }
         // Only a direct call runs now; setInterval(tick) just hands the function over.
-        if (T === 'CallExpression' && n.callee.type === 'Identifier' && !depth && !isAsync && vars.get(n.callee.name) === 'fn' && !st.some(s => s.has(n.callee.name))) info.syncCalls.add(n.callee.name);
+        if (T === 'CallExpression' && n.callee.type === 'Identifier' && !depth && !isAsync && kindOf(n.callee.name) === 'fn' && !st.some(s => s.has(n.callee.name))) info.syncCalls.add(n.callee.name);
         // a === b must also hold when one side is the wrapped version of the other.
         if (T === 'BinaryExpression' && /^[!=]==$/.test(n.operator) && !plain(n.left) && !plain(n.right)) {
           const op = code.indexOf(n.operator, n.left.end);
@@ -129,6 +205,12 @@ function compile(src, { dev = false, loose = false } = {}) {
           const p = n.callee.property;
           edits.push([code.lastIndexOf('.', p.start), code.indexOf('(', p.end) + 1, `, "${p.name}", `]); go(n.callee.object); go(n.arguments);
           edits.push([n.start, n.start, '$.search(']); return;
+        }
+        if (T === 'MemberExpression' && !n.computed && n.object.type === 'Identifier' && space(n.object.name, st)) { // import * as cart
+          const { kinds, from } = space(n.object.name, st), k = kinds?.[n.property.name];
+          if (kinds && !k) fail(`\`${n.property.name}\` is not exported by ${from}.`, pos + n.property.start);
+          if (/^(state|derived|load)$/.test(k)) { edits.push([n.end, n.end, '.value']); if (!depth && !isAsync) info.reads.add(`${n.object.name}.${n.property.name}`); }
+          return;
         }
         if (T === 'MemberExpression') { go(n.object); if (n.computed) go(n.property); return; }
         if (T === 'Property' && n.shorthand) {
@@ -150,10 +232,10 @@ function compile(src, { dev = false, loose = false } = {}) {
       return { code: r.trim(), isAsync, info };
     }
 
-    const E = (c, o) => { const x = rewrite(c.code, c.pos, o); if (c.kw) facts.push({ x: c, info: x.info }); return x.code; };
+    const E = (c, o) => { const x = rewrite(c.code, c.pos, o); if (c.kw) facts.push({ x: c, info: x.info }); else x.info.reads.forEach(n => shown.add(n)); last = x.info; return x.code; };
     const body = (c, o) => rewrite(c.code, c.pos, { ...o, expr: false });
     const obj = s => s.startsWith('{') ? `(${s})` : s;
-    const handled = new Set(), L = [], facts = [], fns = new Map();
+    let last; const shown = new Set(), handled = new Set(), L = [], facts = [], fns = new Map();
     const str = (parts, locals) => parts.every(x => typeof x === 'string') ? JSON.stringify(parts.join('')) :
       '() => `' + parts.map(x => typeof x === 'string' ? x.replace(/[`\\]|\$\{/g, '\\$&') : '${' + E(x, { locals, pure: '`view`' }) + '}').join('') + '`';
     const kids = (list, ind, locals) => list.length ? `[\n${list.map(n => ind + '  ' + gen(n, ind + '  ', locals)).join(',\n')}\n${ind}]` : '[]';
@@ -163,7 +245,8 @@ function compile(src, { dev = false, loose = false } = {}) {
       if (k === 'bind' || k === 'ref') { const c = E(v, { locals }); if (!/^[\w$.[\]]+$/.test(c)) fail(`\`${k}\` needs the name of a \`state\`.`, v.pos);
         rewrite(v.code + ' = 0', v.pos, { locals }); if (k === 'ref') return `ref: v => { ${c} = v; }`; return `bind: [() => ${c}, v => { ${c} = v; }]`; }
       if (k.startsWith('on')) { const t = v.code.trim();
-        if (vars.get(t) === 'fn') return `${key}: event => ${t}(event)`;
+        const m = /^([\w$]+)\.([\w$]+)$/.exec(t);
+        if (kindOf(t) === 'fn' || (m && !vars.has(m[1]) && !locals.includes(m[1]) && spaces.get(m[1])?.kinds?.[m[2]] === 'fn')) return `${key}: event => ${t}(event)`;
         const b = body(v, { locals: [...locals, 'event'] }); return `${key}: ${b.isAsync ? 'async ' : ''}event => { ${b.code} }`; }
       return `${key}: () => ${obj(E(v, { locals, pure: '`view`' }))}`;
     }
@@ -171,9 +254,15 @@ function compile(src, { dev = false, loose = false } = {}) {
       const pure = '`view`';
       if (n.t === 'text') return `$.text(${str(n.parts, locals)})`;
       if (n.t === 'if') return `$.cond(() => ${obj(E(n.test, { locals, pure }))}, () => ${kids(n.yes, ind, locals)}${n.no ? `, () => ${kids(n.no, ind, locals)}` : ''})`;
-      if (n.t === 'each') return `$.each(() => ${obj(E(n.list, { locals, pure }))}, ${n.as} => ${kids(n.kids, ind, [...locals, n.as])})`;
+      if (n.t === 'each') {
+        const list = obj(E(n.list, { locals, pure })), before = borrowed.get(n.as), from = lender(last.reads);
+        if (from) borrowed.set(n.as, from); else borrowed.delete(n.as);
+        const rows = kids(n.kids, ind, [...locals, n.as]);
+        if (before) borrowed.set(n.as, before); else borrowed.delete(n.as);
+        return `$.each(() => ${list}, ${n.as} => ${rows})`;
+      }
       if (n.t === 'when') {
-        if (vars.get(n.n) !== 'load') fail(`\`when\` needs the name of a \`load\`, and \`${n.n}\` is not one.`, n.p);
+        if (!/^(load|unknown)$/.test(kindOf(n.n))) fail(`\`when\` needs the name of a \`load\`, and \`${n.n}\` is not one.`, n.p);
         for (const k of ['pending', 'failed', 'ready']) if (!n[k]) fail(`\`when ${n.n}\` is missing its \`${k}\` block.`, n.p);
         handled.add(n.n); const j = ind + '  ';
         // e is a getter call, so an error that changes stays current.
@@ -188,12 +277,14 @@ function compile(src, { dev = false, loose = false } = {}) {
 
     // Who changes whom: any cycle in this graph would update forever.
     function findLoops() {
+      const fnInfo = f => fns.get(f) || (vars.has(f) ? undefined : topFns.get(f));
+      const outside = topFacts.filter(({ x, info }) => ![x.n, ...(x.names || []).map(q => q.n), ...info.reads, ...info.writes].some(n => vars.has(n)));
       const reach = (info, set, calls, seen = new Set()) => {
         const all = new Set(info[set]);
-        for (const f of info[calls]) if (fns.has(f) && !seen.has(f)) { seen.add(f); reach(fns.get(f), set, calls, seen).forEach(n => all.add(n)); }
+        for (const f of info[calls]) if (fnInfo(f) && !seen.has(f)) { seen.add(f); reach(fnInfo(f), set, calls, seen).forEach(n => all.add(n)); }
         return all; };
       const edges = new Map();
-      for (const { x, info } of facts) {
+      for (const { x, info } of [...outside, ...facts]) {
         if (x.kw === 'state') continue;
         const from = x.kw === 'watch' ? x.names.map(q => q.n) : reach(info, 'reads', 'syncCalls');
         const to = x.kw === 'watch' ? reach(info, 'writes', 'calls') : reach(info, 'syncWrites', 'syncCalls');
@@ -211,16 +302,15 @@ function compile(src, { dev = false, loose = false } = {}) {
       for (const n of edges.keys()) visit(n, []);
     }
 
-    const view = items.find(x => x.kw === 'view'); if (!view) fail(`Component \`${cname}\` has no \`view\`.`, at);
     const order = { fn: 0, state: 1, derived: 1, load: 2, watch: 3, connect: 3, view: 4 };
     for (const x of [...items].sort((a, b) => order[a.kw] - order[b.kw])) {
-      if (x.kw === 'state') L.push(`const ${x.n} = $.state(${E(x)}${dev ? `, ${JSON.stringify(x.n)}, ${JSON.stringify(x.code.trim())}` : ''});`);
-      if (x.kw === 'derived') L.push(`const ${x.n} = $.derived(() => ${obj(E(x, { pure: '`derived`' }))});`);
+      if (x.kw === 'state') L.push(`const ${x.n} = $.state(${E(x)}${dev ? `, ${JSON.stringify(x.n)}, ${JSON.stringify(x.code.trim())}${items === top ? `, ${JSON.stringify(id)}` : ''}` : ''});`);
+      if (x.kw === 'derived') { L.push(`const ${x.n} = $.derived(() => ${obj(E(x, { pure: '`derived`' }))});`); const from = lender(last.reads); if (from) borrowed.set(x.n, from); }
       if (x.kw === 'load') L.push(`const ${x.n} = $.load(() => ${obj(E(x, { pure: '`load`' }))});`);
       if (x.kw === 'fn') { const ps = js(() => [...acorn.parseExpressionAt(`(${x.a.code}) => 0`, 0, opts).params], x.a.pos), nm = [];
         (function f(n) { if (!n || typeof n !== 'object') return; if (n.type === 'Identifier') nm.push(n.name); for (const k in n) if (k !== 'right') f(n[k]); })(ps);
         const b = body(x.b, { locals: nm }); fns.set(x.n, b.info); L.push(`${b.isAsync ? 'async ' : ''}function ${x.n}(${x.a.code}) { ${b.code} }`); }
-      if (x.kw === 'watch') { x.names.forEach(q => { if (!reactive(q.n)) fail(`\`${q.n}\` is not a state, derived, load or prop.`, q.p); });
+      if (x.kw === 'watch') { x.names.forEach(q => { if (!reactive(q.n) && kindOf(q.n) !== 'unknown') fail(`\`${q.n}\` is not a state, derived, load or prop.`, q.p); });
         const b = body(x.b, { watched: x.names.map(q => q.n) }); facts.push({ x, info: b.info });
         L.push(`$.watch(() => [${x.names.map(q => q.n + '.value').join(', ')}], ${b.isAsync ? 'async ' : ''}() => { ${b.code} });`); }
       if (x.kw === 'connect') {
@@ -236,11 +326,11 @@ function compile(src, { dev = false, loose = false } = {}) {
         L.push(`$.connect(() => { ${b.code} });`); }
       if (x.kw === 'view') { const v = kids(x.tree, '  ', []);
         for (const y of items) if (y.kw === 'load' && !handled.has(y.n)) fail(`\`${y.n}\` is loaded, but \`view\` has no \`when ${y.n}\` block for its pending and failed cases.`, y.p);
+        for (const n of shown) if (!vars.has(n) && kindOf(n) === 'load' && !handled.has(n)) fail(`\`${n}\` is loaded, but this \`view\` has no \`when ${n}\` block for its pending and failed cases.`, x.p);
         L.push(`return ${v};`); }
     }
     findLoops();
-    out.push(`function ${cname}(${props.length ? `{ ${props.map(n => n + ' = $.none').join(', ')} }` : hasChildren ? 'props' : ''}${hasChildren ? ', children' : ''}) {\n  ${L.join('\n  ')}\n}`);
-    return cname;
+    return { L, facts, fns, hasChildren };
   }
 
   // ---------- View parser ----------
@@ -288,4 +378,4 @@ function compile(src, { dev = false, loose = false } = {}) {
   }
 }
 
-export { compile, NavaError };
+export { compile, readModules, NavaError };

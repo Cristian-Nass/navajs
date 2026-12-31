@@ -59,6 +59,41 @@ With TypeScript, add `/// <reference types="navajs/client" />` to a `.d.ts` file
 
 The compiler refuses infinite loops, a `connect` without `cleanup`, and a `load` whose failure is not handled.
 
+## Share state between components
+
+Write `state` outside a component, in its own file, and `export` it. That file is a store:
+
+```
+// cart.nava
+export state items = []
+export derived total = items.reduce((sum, i) => sum + i.price, 0)
+
+export fn add(product) { items.push(product) }
+export fn clear() { items = [] }
+
+watch items { localStorage.setItem("cart", JSON.stringify(items)) }
+```
+
+Any component can use it, and each one updates when it changes:
+
+```
+import { items, total, add } from "./cart.nava"
+
+component Cart(product) {
+  view {
+    p "{items.length} items, {total} kr"
+    button onclick={add(product)} "Buy"
+  }
+}
+```
+
+Only `cart.nava` can change `items`. Writing `items = []` or `items.push(product)` in another file is a compile error, so when the cart is wrong, you know where to look.
+
+- `import * as cart from "./cart.nava"` works too: `cart.items`, `cart.add(product)`.
+- An exported `load` is fetched once and shared. Each component that shows it uses `when`.
+- In a plain `.js` file, read an imported state with `.value`, as in `items.value`.
+- The check follows `each` and `derived`, but not an object you pass on as a prop. A child component can still change such an object with `bind={item.done}`.
+
 ## Not there yet
 
-TypeScript inside `.nava` files, server rendering, a router, scoped styles, shared state between components, and source maps.
+TypeScript inside `.nava` files, server rendering, a router, scoped styles, and source maps.
