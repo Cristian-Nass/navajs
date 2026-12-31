@@ -261,7 +261,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
         if (from) borrowed.set(n.as, from); else borrowed.delete(n.as);
         const rows = kids(n.kids, ind, [...locals, n.as]);
         if (before) borrowed.set(n.as, before); else borrowed.delete(n.as);
-        return `$.each(() => ${list}, ${n.as} => ${rows})`;
+        return `$.each(() => ${list}, ${n.as} => ${rows}${n.no ? `, () => ${kids(n.no, ind, locals)}` : ''})`;
       }
       if (n.t === 'when') {
         if (!/^(load|unknown)$/.test(kindOf(n.n))) fail(`\`when\` needs the name of a \`load\`, and \`${n.n}\` is not one.`, n.p);
@@ -377,7 +377,11 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     if (w === 'if') { const test = pair('{', '}'); eat('{'); const yes = nodesUntil(); const s = i; ws();
       if (/^else\b/.test(src.slice(i))) { i += 4; ws(); const no = /^if\b/.test(src.slice(i)) ? [viewNode()] : (eat('{'), nodesUntil()); return { t: 'if', test, yes, no }; }
       i = s; return { t: 'if', test, yes }; }
-    if (w === 'each') { const l = pair('{', '}'); if (word('`as`') !== 'as') fail('Write it like this: `each {list} as item { ... }`', p); const as = name('a name for each item'); eat('{'); return { t: 'each', list: l, as, kids: nodesUntil() }; }
+    if (w === 'each') { const l = pair('{', '}'); if (word('`as`') !== 'as') fail('Write it like this: `each {list} as item { ... }`', p); const as = name('a name for each item'); eat('{');
+      const n = { t: 'each', list: l, as, kids: nodesUntil() }, s = i; ws();
+      if (/^else\b/.test(src.slice(i))) { i += 4; eat('{'); n.no = nodesUntil(); } else i = s;
+      return n; }
+    if (w === 'else') fail('`else` must come right after the `}` of an `if` or an `each`.', p);
     if (w === 'when') { const n = name('the name of a `load`'), r = { t: 'when', n, p }; eat('{');
       while (ws(), src[i] !== '}') { const q = i, k = word('pending, failed or ready'); if (!/^(pending|failed|ready)$/.test(k)) fail('Only pending, failed and ready are allowed inside `when`.', q);
         ws(); const e = k === 'failed' && src[i] !== '{' ? name('a name for the error') : ''; eat('{'); r[k] = { e, kids: nodesUntil() }; }

@@ -60,6 +60,31 @@ With TypeScript, add `/// <reference types="navajs/client" />` to a `.d.ts` file
 
 The compiler refuses infinite loops, a `connect` without `cleanup`, and a `load` whose failure is not handled.
 
+## Inputs and lists
+
+`bind` connects an input to a `state`, in both directions:
+
+| Input | What the state holds |
+| --- | --- |
+| Text, `textarea` | The text |
+| `type="number"` | A number, or `null` when it is empty |
+| `type="checkbox"` | `true` or `false` |
+| Several checkboxes with a `value`, and a list | The values that are ticked |
+| `type="radio"` with a `value` | The value that is chosen |
+| `select` | The value that is chosen; with `multiple={true}`, a list |
+
+`value={2}` gives the number 2, not the text "2". Objects work too.
+
+A list can say what to show when it is empty:
+
+```
+component Tasks(tasks) {
+  view {
+    each {tasks} as t { p "{t.title}" } else { p "Nothing to do." }
+  }
+}
+```
+
 ## Share state between components
 
 Write `state` outside a component, in its own file, and `export` it. That file is a store:

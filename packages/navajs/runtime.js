@@ -146,6 +146,7 @@ function text(v) {
   return t;
 }
 function setAttr(el, k, v) {
+  if (k === 'value') el[VALUE] = v;
   if (k === 'value' || k === 'checked' || k === 'disabled') { if (el[k] !== v) el[k] = v; }
   else if (v === false || v == null) el.removeAttribute(k);
   else el.setAttribute(k, v === true ? '' : v);
@@ -154,17 +155,55 @@ const SVG = /^(svg|path|circle|ellipse|rect|line|polyline|polygon|g|defs|text|ts
 function el(tag, attrs, kids = []) {
   const e = SVG.test(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   e.append(...kids);
+  let bound;
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === 'ref') { v(e); onDispose(() => v(null)); }
-    else if (k === 'bind') {
-      const prop = e.type === 'checkbox' ? 'checked' : 'value';
-      effect(() => setAttr(e, prop, v[0]() ?? ''));
-      e.addEventListener(tag === 'select' || prop === 'checked' ? 'change' : 'input', () =>
-        v[1](/^(number|range)$/.test(e.type) ? e.valueAsNumber : e[prop]));
-    } else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'bind') bound = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (typeof v === 'function') effect(() => setAttr(e, k, v())); else setAttr(e, k, v);
   }
+  if (bound) bind(e, ...bound); // Last, when type, value and the options are known.
   return e;
+}
+
+// What a radio button, checkbox or option stands for: value={2} gives the number, not "2".
+const VALUE = Symbol('value');
+const valueOf = e => (VALUE in e ? e[VALUE] : e.value);
+
+function bind(e, get, set) {
+  const on = (event, f) => e.addEventListener(event, f);
+  if (e.type === 'radio') {
+    effect(() => { e.checked = same(get(), valueOf(e)); });
+    on('change', () => { if (e.checked) set(valueOf(e)); });
+  } else if (e.type === 'checkbox') {
+    // With a list, the box adds and removes its value. Otherwise it is true or false.
+    const at = () => get().findIndex(x => same(x, valueOf(e)));
+    effect(() => { e.checked = Array.isArray(get()) ? at() >= 0 : !!get(); });
+    on('change', () => {
+      if (!Array.isArray(get())) return set(e.checked);
+      const rest = get().filter(x => !same(x, valueOf(e)));
+      set(e.checked ? [...rest, valueOf(e)] : rest);
+    });
+  } else if (e.tagName === 'SELECT') {
+    const show = () => {
+      const v = get(), chosen = o => (e.multiple ? (v || []).some(x => same(x, valueOf(o))) : same(v ?? '', valueOf(o)));
+      let found = false;
+      for (const o of e.options) { const yes = chosen(o) && (e.multiple || !found); if (o.selected !== yes) o.selected = yes; found ||= yes; }
+      if (!found && !e.multiple) e.selectedIndex = -1;
+    };
+    effect(show);
+    // Options that arrive later must show the choice too.
+    const Observer = globalThis.MutationObserver;
+    if (Observer) { const o = new Observer(show); o.observe(e, { childList: true, subtree: true }); onDispose(() => o.disconnect()); }
+    on('change', () => { const list = [...e.selectedOptions].map(valueOf); set(e.multiple ? list : list[0]); });
+  } else if (/^(number|range)$/.test(e.type)) {
+    // An empty box is null. Half a number, such as "-", waits for the rest.
+    effect(() => { const v = get(); if (v == null || Number.isNaN(v)) { if (!e.validity?.badInput) e.value = ''; } else if (e.valueAsNumber !== v) e.value = v; });
+    on('input', () => { if (!e.validity?.badInput) set(e.value === '' ? null : e.valueAsNumber); });
+  } else {
+    effect(() => { const v = String(get() ?? ''); if (e.value !== v) e.value = v; });
+    on('input', () => set(e.value));
+  }
 }
 const range = (a, b) => { const out = [a]; while (a !== b) out.push(a = a.nextSibling); return out; };
 function block(pick, render) {
@@ -204,9 +243,10 @@ function stay(old) {
   const s = new Set(); for (let j = tails.length ? tails.at(-1) : -1; j >= 0; j = prev[j]) s.add(j);
   return s;
 }
-function each(list, render) {
+function each(list, render, otherwise) {
   const f = document.createDocumentFragment(), end = document.createComment(''); f.append(end);
   let rows = new Map();
+  const empty = state(false);
   effect(() => {
     const next = new Map(), count = new Map();
     for (const item of [...(list() || [])]) {
@@ -231,8 +271,9 @@ function each(list, render) {
       else if (!keep.has(j)) at.before(...range(r.a, r.b));
       r.at = j; at = r.a;
     }
-    rows = next;
+    rows = next; empty.value = !next.size;
   });
+  if (otherwise) f.append(cond(() => empty.value, otherwise));
   onDispose(() => { for (const r of rows.values()) r.dispose(); });
   return f;
 }
