@@ -1,0 +1,29 @@
+{
+  "name": "create-navajs",
+  "version": "0.1.0",
+  "description": "Start a new Nava app with one command.",
+  "keywords": [
+    "nava",
+    "navajs",
+    "create"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "create-navajs": "index.js"
+  },
+  "files": [
+    "index.js",
+    "template"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cristian-Nass/navajs.git",
+    "directory": "packages/create-navajs"
+  },
+  "bugs": "https://github.com/Cristian-Nass/navajs/issues",
+  "homepage": "https://github.com/Cristian-Nass/navajs#readme"
+}

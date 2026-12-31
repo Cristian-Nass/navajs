@@ -1,0 +1,11 @@
+{
+  "Component": { "prefix": "component", "body": ["component ${1:Name} {", "  state ${2:count} = ${3:0}", "", "  view {", "    $0", "  }", "}"] },
+  "State": { "prefix": "state", "body": "state ${1:name} = ${2:value}" },
+  "Derived": { "prefix": "derived", "body": "derived ${1:name} = ${2:expression}" },
+  "Load": { "prefix": "load", "body": "load ${1:data} = ${2:getData()}" },
+  "When": { "prefix": "when", "body": ["when ${1:data} {", "  pending { p \"Loading...\" }", "  failed e {", "    p \"{e.message}\"", "    button onclick={reload(${1:data})} \"Try again\"", "  }", "  ready { $0 }", "}"] },
+  "Connect": { "prefix": "connect", "body": ["connect {", "  $1", "  cleanup { $2 }", "}"] },
+  "Watch": { "prefix": "watch", "body": "watch ${1:name} { $0 }" },
+  "Function": { "prefix": "fn", "body": ["fn ${1:name}($2) {", "  $0", "}"] },
+  "Each": { "prefix": "each", "body": "each {${1:list}} as ${2:item} { $0 }" }
+}

@@ -1,0 +1,3 @@
+* text=auto eol=lf
+*.vsix binary
+*.nava linguist-language=JavaScript

@@ -1,0 +1,60 @@
+{
+  "name": "nava-language",
+  "displayName": "Nava",
+  "description": "Colors, snippets and live errors for .nava files",
+  "publisher": "nava-lang",
+  "version": "0.3.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.89.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:nava"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "nava",
+        "aliases": [
+          "Nava"
+        ],
+        "extensions": [
+          ".nava"
+        ],
+        "configuration": "./language.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nava",
+        "scopeName": "source.nava",
+        "path": "./nava.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.nava": "javascript"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "nava",
+        "path": "./snippets.json"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cristian-Nass/navajs.git",
+    "directory": "packages/vscode"
+  },
+  "bugs": "https://github.com/Cristian-Nass/navajs/issues",
+  "homepage": "https://github.com/Cristian-Nass/navajs#readme"
+}

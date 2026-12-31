@@ -1,0 +1,14 @@
+import Counter from "./Counter.nava"
+
+component App {
+  state name = "world"
+
+  view {
+    h1 "Hello {name}"
+    input bind={name} aria-label="Your name"
+
+    Counter start={1}
+
+    p { "Edit " code "src/App.nava" " and save to see it change." }
+  }
+}

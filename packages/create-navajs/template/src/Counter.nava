@@ -1,0 +1,13 @@
+component Counter(start) {
+  state count = start
+  derived double = count * 2
+
+  view {
+    section {
+      strong "{count}"
+      p "Twice that is {double}"
+      button onclick={count -= 1} "Less"
+      button onclick={count += 1} "More"
+    }
+  }
+}
