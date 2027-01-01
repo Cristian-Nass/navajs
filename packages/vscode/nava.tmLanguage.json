@@ -18,6 +18,21 @@
       }
     },
     {
+      "begin": "^\\s*(style)\\s*(\\{)",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.nava"
+        }
+      },
+      "contentName": "meta.embedded.css.nava",
+      "patterns": [
+        {
+          "include": "#css"
+        }
+      ]
+    },
+    {
       "match": "^\\s*export\\b(?=\\s+(component|state|derived|load|fn)\\b)",
       "name": "keyword.control.nava"
     },
@@ -171,7 +186,7 @@
           ]
         },
         {
-          "match": "\\b(as)\\s+([\\w$]+)",
+          "match": "\\b(as)\\s+([\\w$]+(?:\\s*,\\s*[\\w$]+)?)",
           "captures": {
             "1": {
               "name": "keyword.control.nava"
@@ -314,6 +329,25 @@
               "name": "keyword.operator.assignment.nava"
             }
           }
+        }
+      ]
+    },
+    "css": {
+      "patterns": [
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#css"
+            },
+            {
+              "include": "source.css#rule-list-innards"
+            }
+          ]
+        },
+        {
+          "include": "source.css"
         }
       ]
     }

@@ -36,8 +36,10 @@ In React, `useEffect` computes values, fetches data, subscribes to things and re
 Because each word has one job, the compiler can check it. It refuses:
 
 - infinite loops, such as two `watch` blocks that keep changing each other
-- a `connect` without `cleanup`
+- a `connect` that starts something, such as `setInterval`, and never stops it
 - a `load` that does not handle `pending`, `failed` and `ready`
+
+`connect` can also run something once, when the component appears, such as `connect { box?.focus() }`. If it starts something that keeps going, such as `setInterval` or `addEventListener`, the compiler asks for `cleanup`.
 
 ## Try it
 
@@ -106,6 +108,34 @@ component Tasks(tasks) {
   }
 }
 ```
+
+The index comes after the item. It starts at 0 and follows the item when the list changes:
+
+```
+each {tasks} as t, i { p "{i + 1}. {t.title}" }
+```
+
+## CSS for one component
+
+Write `style` outside the component, in the same file:
+
+```
+component Card(title) {
+  view {
+    article { h2 "{title}" children }
+  }
+}
+
+style {
+  article { padding: 1rem; border-radius: 12px }
+  h2 { color: crimson }
+  h2:hover { color: black }
+}
+```
+
+It only matches elements written in that file, so this `h2` changes no other `h2`. Nested rules and `@media` work as usual. What you pass in as `children` belongs to the file where you wrote it. For something outside, such as an element a library makes, write `:global(.name)`.
+
+Names in `@keyframes` are not limited to the file, so give them names of their own. For CSS that is for the whole app, use a normal `.css` file.
 
 ## When something goes wrong
 
@@ -238,7 +268,7 @@ Your host must answer unknown addresses with `index.html`. The build also writes
 
 ## What is missing
 
-TypeScript inside `.nava` files, source maps, styles that belong to one component, and server rendering.
+TypeScript inside `.nava` files, source maps, and server rendering.
 
 ## What is in this repository
 

@@ -241,6 +241,12 @@ function block(pick, render) {
   onDispose(() => cur?.dispose());
   return f;
 }
+// Only where the code runs without the Vite plugin.
+function css(mark, text) {
+  let e = document.querySelector(`style[data-nava="${mark}"]`);
+  if (!e) { e = document.createElement('style'); e.setAttribute('data-nava', mark); document.head.append(e); }
+  e.textContent = text;
+}
 // title "About": the name of the page in the browser tab. The last one on the page counts.
 const titles = [];
 let firstTitle;
@@ -286,10 +292,10 @@ function each(list, render, otherwise) {
       const key = c || typeof item !== 'object' ? typeof item + ':' + String(item) + ':' + c : item;
       let row = rows.get(key);
       if (!row) {
-        const hold = owner; owner = null;
-        try { row = scope(() => [document.createComment(''), ...render(item).flatMap(n => n.nodeType === 11 ? [...n.childNodes] : [n]), document.createComment('')]); }
+        const hold = owner, place = state(next.size); owner = null;
+        try { row = scope(() => [document.createComment(''), ...render(item, place).flatMap(n => n.nodeType === 11 ? [...n.childNodes] : [n]), document.createComment('')]); }
         finally { owner = hold; }
-        row.a = row.value[0]; row.b = row.value.at(-1); row.fresh = true;
+        row.a = row.value[0]; row.b = row.value.at(-1); row.fresh = true; row.place = place;
       }
       next.set(key, row);
     }
@@ -301,7 +307,7 @@ function each(list, render, otherwise) {
       const r = order[j];
       if (r.fresh) { at.before(...r.value); r.fresh = false; }
       else if (!keep.has(j)) at.before(...range(r.a, r.b));
-      r.at = j; at = r.a;
+      r.at = j; r.place.value = j; at = r.a;
     }
     rows = next; empty.value = !next.size;
   });
@@ -363,4 +369,4 @@ function hot(id, Comp) {
   return h.wrapper;
 }
 
-export { state, derived, effect, watch, connect, load, text, el, when, attempt, cond, each, use, block, title, slot, none, same, search, mount, hot, fresh, sealed };
+export { state, derived, effect, watch, connect, load, text, el, when, attempt, cond, each, use, block, title, css, slot, none, same, search, mount, hot, fresh, sealed };

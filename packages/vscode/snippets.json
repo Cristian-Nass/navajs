@@ -61,6 +61,19 @@
     "prefix": "each",
     "body": "each {${1:list}} as ${2:item} { $0 }"
   },
+  "Each with index": {
+    "prefix": "eachi",
+    "body": "each {${1:list}} as ${2:item}, ${3:i} { $0 }"
+  },
+  "Style": {
+    "prefix": "style",
+    "description": "CSS for this file only",
+    "body": [
+      "style {",
+      "  $0",
+      "}"
+    ]
+  },
   "Store": {
     "prefix": "store",
     "description": "State shared between components, in its own file",
