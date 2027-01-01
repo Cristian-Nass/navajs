@@ -3,7 +3,7 @@
   "displayName": "Nava",
   "description": "Colors, file icon, snippets and live errors for .nava files",
   "publisher": "nava-lang",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "license": "MIT",
   "engines": {
     "vscode": "^1.89.0"
