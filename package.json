@@ -7,7 +7,7 @@
     "packages/create-navajs"
   ],
   "scripts": {
-    "test": "node tests/nava.test.js && node --test tests/create.test.js tests/store.test.js tests/router.test.js tests/input.test.js tests/safety.test.js tests/small.test.js",
+    "test": "node tests/nava.test.js && node --test tests/create.test.js tests/store.test.js tests/router.test.js tests/input.test.js tests/safety.test.js tests/small.test.js tests/maps.test.js",
     "try": "node scripts/try.js",
     "vscode": "node scripts/vscode.js"
   },

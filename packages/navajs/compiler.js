@@ -1,4 +1,5 @@
 import * as acorn from 'acorn';
+import { mark as markAt, unmark } from './maps.js';
 import { markFor, scopeCss } from './styles.js';
 
 // ---------- Compiler ----------
@@ -30,16 +31,18 @@ async function readModules(src, read) {
   return modules;
 }
 
-function compile(src, { dev = false, loose = false, id = '', modules = {}, routes = null, base = '/', only = '' } = {}) {
+function compile(src, { dev = false, loose = false, id = '', modules = {}, routes = null, base = '/', only = '', marks = false } = {}) {
   let i = 0, inSvg = 0;
   const opts = { ecmaVersion: 2022, allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true };
+  // With `marks`, the code carries the source position of its parts, for a source map. See maps.js.
+  const here = pos => marks && pos != null ? markAt(pos) : '';
   const fail = (m, p = i) => { throw new NavaError(m, p); };
   const ws = () => { const m = /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/.exec(src.slice(i)); i += m[0].length; };
   const inline = () => { while (src[i] === ' ' || src[i] === '\t') i++; };
   const word = what => { ws(); const m = /^[A-Za-z_$][\w$-]*/.exec(src.slice(i)); if (!m) fail(`Expected ${what} here.`); i += m[0].length; return m[0]; };
   const name = what => { const p = (ws(), i), w = word(what); if (w.includes('-')) fail('Names cannot contain a dash.', p); return w; };
   const eat = s => { ws(); if (!src.startsWith(s, i)) fail(`Expected \`${s}\` here.`); i += s.length; };
-  const js = (fn, base) => { try { return fn(); } catch (e) { if (e instanceof NavaError) throw e; fail('Invalid JavaScript: ' + e.message.replace(/ \(\d+:\d+\)$/, ''), base + (e.pos || 0)); } };
+  const js = (fn, base) => { try { return fn(); } catch (e) { if (e instanceof NavaError) throw e; fail('Invalid JavaScript: ' + e.message.replace(/ \(\d+:\d+\)$/, ''), typeof base === 'function' ? base(e.pos || 0) : base + (e.pos || 0)); } };
 
   // Text between a matching pair; the tokenizer knows strings, regexes and templates.
   function pair(open, close) {
@@ -174,15 +177,19 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     const borrowed = new Map();
     const foreign = (n, from, q) => fail(`\`${n}\` belongs to ${from}, and only that file can change it. Call one of its functions instead.`, q);
     const lender = reads => { for (const n of reads) { const from = owner(n) || borrowed.get(n) || (n.includes('.') && spaces.get(n.split('.')[0])?.from); if (from) return from; } };
+    // What `ref={ }` fills with an element, as written: ["box"]
+    const refs = [];
+    (function find(n) { for (const x of Array.isArray(n) ? n : Object.values(n)) if (x && typeof x === 'object') { if (Array.isArray(x.attrs)) for (const [k, v] of x.attrs) if (k === 'ref' && v.code) refs.push(v.code.trim()); find(x); } })(items.find(x => x.kw === 'view')?.tree || []);
     const reactive = n => /^(state|derived|load|prop)$/.test(kindOf(n));
     // Scope-aware rewrite: count -> count.value, unless a local name shadows it.
-    function rewrite(code, pos, { locals = [], pure = '', expr = true, watched = [] } = {}) {
+    function rewrite(code, pos, { at = p => pos + p, locals = [], pure = '', expr = true, watched = [] } = {}) {
+      const tokens = [], own = { ...opts, onToken: marks ? tokens : undefined };
       const ast = js(() => {
-        if (!expr) return acorn.parse(code, opts);
-        const n = acorn.parseExpressionAt(code, 0, opts);
-        if (/\S/.test(code.slice(n.end).replace(/^[\s)]*/, '').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ''))) fail('Only one expression is allowed here.', pos + n.end);
+        if (!expr) return acorn.parse(code, own);
+        const n = acorn.parseExpressionAt(code, 0, own);
+        if (/\S/.test(code.slice(n.end).replace(/^[\s)]*/, '').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ''))) fail('Only one expression is allowed here.', at(n.end));
         return n;
-      }, pos);
+      }, at);
       const edits = [], info = { reads: new Set(), writes: new Set(), syncWrites: new Set(), calls: new Set(), syncCalls: new Set() }; let isAsync = false;
       const pat = (n, s) => { if (!n) return s; const T = n.type;
         if (T === 'Identifier') s.add(n.name); else if (T === 'ObjectPattern') n.properties.forEach(q => pat(q.value || q.argument, s));
@@ -195,14 +202,16 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
       const isIndex = (n, st) => indexes.has(n) && st[0].has(n) && !st.slice(1).some(s => s.has(n));
       const seen = (n, st) => (reactive(n) && !st.some(s => s.has(n))) || isIndex(n, st);
       function write(n, st, depth) { for (const t of targets(n)) { const r = root(t); if (r.type !== 'Identifier') continue;
-        const q = pos + t.start;
+        const q = at(t.start);
         if (isIndex(r.name, st)) fail(`\`${r.name}\` is the place in the list and cannot be assigned.`, q);
         if (space(r.name, st)) foreign(code.slice(t.start, t.end), space(r.name, st).from, q);
         if (borrowed.has(r.name) && !st.slice(1).some(s => s.has(r.name)) && (st[0].has(r.name) || vars.has(r.name)) && (t !== r)) foreign(r.name, borrowed.get(r.name), q);
         if (!seen(r.name, st)) continue;
         if (owner(r.name)) foreign(r.name, owner(r.name), q);
-        const k = kindOf(r.name); info.writes.add(r.name); if (!depth && !isAsync) info.syncWrites.add(r.name);
         if (pure) fail(`${pure} only computes, so it cannot change \`${r.name}\`. Move this to a \`fn\`.`, q);
+        // box.scrollTop = 0 changes the element, and not the state that holds it.
+        if (t !== r && refs.some(x => /^[.[]/.test(code.slice(t.start, t.end).slice(x.length)) && code.startsWith(x, t.start))) continue;
+        const k = kindOf(r.name); info.writes.add(r.name); if (!depth && !isAsync) info.syncWrites.add(r.name);
         if (watched.includes(r.name)) fail(`This \`watch\` changes \`${r.name}\`, the value it watches, so it would loop. You probably want \`derived\`.`, q);
         if (t === r && k !== 'state') fail(`\`${r.name}\` is a \`${k}\` and cannot be assigned. Only \`state\` can change.`, q); } }
       const plain = n => /^(Literal|TemplateLiteral|UnaryExpression|BinaryExpression|UpdateExpression)$/.test(n.type) || (n.type === 'Identifier' && /^(undefined|NaN|Infinity)$/.test(n.name));
@@ -239,7 +248,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
         }
         if (T === 'MemberExpression' && !n.computed && n.object.type === 'Identifier' && space(n.object.name, st)) { // import * as cart
           const { kinds, from } = space(n.object.name, st), k = kinds?.[n.property.name];
-          if (kinds && !k) fail(`\`${n.property.name}\` is not exported by ${from}.`, pos + n.property.start);
+          if (kinds && !k) fail(`\`${n.property.name}\` is not exported by ${from}.`, at(n.property.start));
           if (/^(state|derived|load)$/.test(k)) { edits.push([n.end, n.end, '.value']); if (!depth && !isAsync) info.reads.add(`${n.object.name}.${n.property.name}`); }
           return;
         }
@@ -259,13 +268,15 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
         for (const k in n) if (k !== 'type' && n[k] && typeof n[k] === 'object') go(n[k], s);
       }
       walk(ast, [new Set(locals)], 0);
-      let r = code; for (const [a, b, t] of edits.sort((x, y) => y[0] - x[0])) r = r.slice(0, a) + t + r.slice(b);
+      // The marks come first, so that what is added at the same place lands before them.
+      const places = tokens.filter(k => (k.type.label === 'name' || k.type.keyword) && k.start < (expr ? ast.end : code.length) && !edits.some(([a, b]) => a <= k.start && k.start < b)).map(k => [k.start, k.start, here(at(k.start))]);
+      let r = code; for (const [a, b, t] of [...places, ...edits].sort((x, y) => y[0] - x[0])) r = r.slice(0, a) + t + r.slice(b);
       return { code: r.trim(), isAsync, info };
     }
 
     const E = (c, o) => { const x = rewrite(c.code, c.pos, o); if (c.kw) facts.push({ x: c, info: x.info }); else x.info.reads.forEach(n => shown.add(n)); last = x.info; return x.code; };
     const body = (c, o) => rewrite(c.code, c.pos, { ...o, expr: false });
-    const obj = s => s.startsWith('{') ? `(${s})` : s;
+    const obj = s => unmark(s).startsWith('{') ? `(${s})` : s;
     // Names in a view that are functions, such as `again` in `failed e, again { }`.
     const callable = new Set();
     // The i in `each {list} as item, i`. It changes when the item moves.
@@ -273,11 +284,11 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     let last; const shown = new Set(), handled = new Set(), L = [], facts = [], fns = new Map();
     const str = (parts, locals) => parts.every(x => typeof x === 'string') ? JSON.stringify(parts.join('')) :
       '() => `' + parts.map(x => typeof x === 'string' ? x.replace(/[`\\]|\$\{/g, '\\$&') : '${' + E(x, { locals, pure: '`view`' }) + '}').join('') + '`';
-    const kids = (list, ind, locals) => list.length ? `[\n${list.map(n => ind + '  ' + gen(n, ind + '  ', locals)).join(',\n')}\n${ind}]` : '[]';
+    const kids = (list, ind, locals) => list.length ? `[\n${list.map(n => ind + '  ' + here(n.p) + gen(n, ind + '  ', locals)).join(',\n')}\n${ind}]` : '[]';
     function attr([k, v], locals) {
       const key = /^[\w$]+$/.test(k) ? k : JSON.stringify(k);
       if (v.parts) return `${key}: ${str(v.parts, locals)}`;
-      if (k === 'bind' || k === 'ref') { const c = E(v, { locals }); if (!/^[\w$.[\]]+$/.test(c)) fail(`\`${k}\` needs the name of a \`state\`.`, v.pos);
+      if (k === 'bind' || k === 'ref') { const c = E(v, { locals }); if (!/^[\w$.[\]]+$/.test(unmark(c))) fail(`\`${k}\` needs the name of a \`state\`.`, v.pos);
         rewrite(v.code + ' = 0', v.pos, { locals }); if (k === 'ref') return `ref: v => { ${c} = v; }`; return `bind: [() => ${c}, v => { ${c} = v; }]`; }
       if (k.startsWith('on')) { const t = v.code.trim();
         const m = /^([\w$]+)\.([\w$]+)$/.exec(t);
@@ -364,15 +375,16 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
 
     const order = { fn: 0, state: 1, derived: 1, load: 2, watch: 3, connect: 3, view: 4 };
     for (const x of [...items].sort((a, b) => order[a.kw] - order[b.kw])) {
-      if (x.kw === 'state') L.push(`const ${x.n} = $.state(${E(x)}${dev ? `, ${JSON.stringify(x.n)}, ${JSON.stringify(x.code.trim())}${items === top ? `, ${JSON.stringify(id)}` : ''}` : ''});`);
-      if (x.kw === 'derived') { L.push(`const ${x.n} = $.derived(() => ${obj(E(x, { pure: '`derived`' }))});`); const from = lender(last.reads); if (from) borrowed.set(x.n, from); }
-      if (x.kw === 'load') L.push(`const ${x.n} = $.load(() => ${obj(E(x, { pure: '`load`' }))});`);
+      const put = line => L.push(here(x.p) + line);
+      if (x.kw === 'state') put(`const ${x.n} = $.state(${E(x)}${dev ? `, ${JSON.stringify(x.n)}, ${JSON.stringify(x.code.trim())}${items === top ? `, ${JSON.stringify(id)}` : ''}` : ''});`);
+      if (x.kw === 'derived') { put(`const ${x.n} = $.derived(() => ${obj(E(x, { pure: '`derived`' }))});`); const from = lender(last.reads); if (from) borrowed.set(x.n, from); }
+      if (x.kw === 'load') put(`const ${x.n} = $.load(() => ${obj(E(x, { pure: '`load`' }))});`);
       if (x.kw === 'fn') { const ps = js(() => [...acorn.parseExpressionAt(`(${x.a.code}) => 0`, 0, opts).params], x.a.pos), nm = [];
         (function f(n) { if (!n || typeof n !== 'object') return; if (n.type === 'Identifier') nm.push(n.name); for (const k in n) if (k !== 'right') f(n[k]); })(ps);
-        const b = body(x.b, { locals: nm }); fns.set(x.n, b.info); L.push(`${b.isAsync ? 'async ' : ''}function ${x.n}(${x.a.code}) { ${b.code} }`); }
+        const b = body(x.b, { locals: nm }); fns.set(x.n, b.info); put(`${b.isAsync ? 'async ' : ''}function ${x.n}(${x.a.code}) { ${b.code} }`); }
       if (x.kw === 'watch') { x.names.forEach(q => { if (!reactive(q.n) && kindOf(q.n) !== 'unknown') fail(`\`${q.n}\` is not a state, derived, load or prop.`, q.p); });
         const b = body(x.b, { watched: x.names.map(q => q.n) }); facts.push({ x, info: b.info });
-        L.push(`$.watch(() => [${x.names.map(q => q.n + '.value').join(', ')}], ${b.isAsync ? 'async ' : ''}() => { ${b.code} });`); }
+        put(`$.watch(() => [${x.names.map(q => q.n + '.value').join(', ')}], ${b.isAsync ? 'async ' : ''}() => { ${b.code} });`); }
       if (x.kw === 'connect') {
         const t = acorn.tokenizer(x.b.code, opts), tk = []; js(() => { for (let k; (k = t.getToken()).type.label !== 'eof';) tk.push(k); }, x.b.pos);
         let d = 0, c = -1; tk.forEach((k, j) => { const l = k.type.label; if (l === 'name' && k.value === 'cleanup' && !d && tk[j + 1]?.type.label === '{') c = k.start; if (l === '{' || l === '${') d++; if (l === '}') d--; });
@@ -380,19 +392,20 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
           const b = body(x.b), what = b.info.starts;
           if (what) fail(`\`${what}\` keeps going until it is stopped. Add \`cleanup { }\` at the end of this \`connect\` and stop it there.`, x.p);
           if (b.isAsync) fail('`connect` cannot use `await`. Use `load` to fetch data.', x.p);
-          facts.push({ x, info: b.info }); L.push(`$.connect(() => { ${b.code} });`); continue;
+          facts.push({ x, info: b.info }); put(`$.connect(() => { ${b.code} });`); continue;
         }
         const save = i; i = x.b.pos + c + 7; const cl = pair('{', '}'), rest = src.slice(i, x.b.pos + x.b.code.length); i = save;
         if (rest.trim()) fail('`cleanup` must be the last part of `connect`.', x.b.pos + c);
         // Compiled as one piece so cleanup sees the names declared above it.
-        const b = body({ code: x.b.code.slice(0, c) + ' return () => {' + cl.code + '};', pos: x.b.pos });
+        const back = ' return () => {', from = c + back.length;
+        const b = body({ code: x.b.code.slice(0, c) + back + cl.code + '};', pos: x.b.pos }, { at: p => p < from ? x.b.pos + Math.min(p, c) : cl.pos + p - from });
         facts.push({ x, info: b.info });
         if (b.isAsync) fail('`connect` cannot use `await`. Use `load` to fetch data.', x.p);
-        L.push(`$.connect(() => { ${b.code} });`); }
+        put(`$.connect(() => { ${b.code} });`); }
       if (x.kw === 'view') { const v = kids(x.tree, '  ', []);
         for (const y of items) if (y.kw === 'load' && !handled.has(y.n)) fail(`\`${y.n}\` is loaded, but \`view\` has no \`when ${y.n}\` block for its pending and failed cases.`, y.p);
         for (const n of shown) if (!vars.has(n) && kindOf(n) === 'load' && !handled.has(n)) fail(`\`${n}\` is loaded, but this \`view\` has no \`when ${n}\` block for its pending and failed cases.`, x.p);
-        L.push(`return ${v};`); }
+        put(`return ${v};`); }
     }
     findLoops();
     return { L, facts, fns, hasChildren };
@@ -423,10 +436,10 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     const p = i, w = word('a tag or "text"');
     if (/^\s*=(?!=)/.test(src.slice(i))) fail(`Attributes go before the text: \`h1 ${w}=... "text"\``, p);
     if (w === 'if') { const test = pair('{', '}'); eat('{'); const yes = nodesUntil(); const s = i; ws();
-      if (/^else\b/.test(src.slice(i))) { i += 4; ws(); const no = /^if\b/.test(src.slice(i)) ? [viewNode()] : (eat('{'), nodesUntil()); return { t: 'if', test, yes, no }; }
-      i = s; return { t: 'if', test, yes }; }
+      if (/^else\b/.test(src.slice(i))) { i += 4; ws(); const no = /^if\b/.test(src.slice(i)) ? [viewNode()] : (eat('{'), nodesUntil()); return { t: 'if', p, test, yes, no }; }
+      i = s; return { t: 'if', p, test, yes }; }
     if (w === 'each') { const l = pair('{', '}'); if (word('`as`') !== 'as') fail('Write it like this: `each {list} as item { ... }`', p); const as = name('a name for each item'); ws(); let index; if (src[i] === ',') { i++; index = name('a name for the index'); if (index === as) fail('The item and its index need different names.'); } eat('{');
-      const n = { t: 'each', list: l, as, index, kids: nodesUntil() }, s = i; ws();
+      const n = { t: 'each', p, list: l, as, index, kids: nodesUntil() }, s = i; ws();
       if (/^else\b/.test(src.slice(i))) { i += 4; eat('{'); n.no = nodesUntil(); } else i = s;
       return n; }
     if (w === 'try') { eat('{'); const r = { t: 'try', yes: nodesUntil() }; ws();

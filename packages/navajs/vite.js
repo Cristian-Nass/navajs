@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { copyFile, readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
+import { takeMarks } from './maps.js';
 import { compile, readModules } from './compiler.js';
 import { findPages } from './pages.js';
 
@@ -65,7 +66,7 @@ export default function nava() {
       });
       let r;
       try {
-        r = compile(src, { dev, id: nameOf(id), modules, routes: site()?.pages.map(p => p.route), base });
+        r = compile(src, { dev, id: nameOf(id), modules, routes: site()?.pages.map(p => p.route), base, marks: true });
       } catch (e) {
         if (e.pos == null) throw e;
         const before = src.slice(0, e.pos).split('\n');
@@ -85,7 +86,7 @@ export default function nava() {
         // A file that shares state is not swapped alone: the files that use it are updated with it.
         ...(dev && !r.shared.length ? [`import.meta.hot?.accept(m => { if (m && Object.keys(m).sort().join() !== ${JSON.stringify(exports)}) import.meta.hot.invalidate(); });`] : [])
       ].join('\n');
-      return { code, map: { mappings: '' } };
+      return takeMarks(code, src, id.split('?')[0]);
     }
   };
 }

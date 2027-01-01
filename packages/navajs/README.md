@@ -140,6 +140,8 @@ component Chart(data) {
 
 It catches what happens while showing its content, now or later. Errors in a click belong to the code of the click, and a `load` has its own `failed`.
 
+When your code crashes, the browser's console shows the line in your `.nava` file. For the same in a finished build, add `build: { sourcemap: true }` to `vite.config.js`.
+
 ## Loading without flicker
 
 When something a `load` depends on changes, the old content stays until the new data is there. Only if that takes more than 0.4 seconds does `pending` show. `reload(user)` asks for the same again and keeps the content on the screen the whole time.
@@ -246,4 +248,4 @@ Your host must answer unknown addresses with `index.html`. The build also writes
 
 ## Not there yet
 
-TypeScript inside `.nava` files, server rendering, and source maps.
+TypeScript inside `.nava` files, and server rendering.

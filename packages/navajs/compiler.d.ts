@@ -25,6 +25,8 @@ export function compile(source: string, options?: {
   id?: string;
   /** 'css' reads the `style` block and nothing else: the result then has only `css`. */
   only?: 'css';
+  /** Leaves source positions in the code, for the Vite plugin to make a source map of. */
+  marks?: boolean;
   /** The kinds of imported .nava files, by the path as written. See readModules. */
   modules?: Record<string, CompileResult['kinds']>;
   /** The app's pages, such as ["/", "/product/[id]"]. Links are checked against them. */
