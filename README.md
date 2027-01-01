@@ -50,7 +50,7 @@ The packages are not on npm yet. Until then, with Node 22.12 or newer:
     npm install
     npm run try
 
-This makes a small app in `try-app/` and opens it in your browser. Edit `try-app/src/App.nava` and save. For an app with several pages, use `npm run try router`.
+This makes a small app in `try-app/` and opens it in your browser. Edit `try-app/src/App.nava` and save. For an app with several pages, use `npm run try router`. Add `ts` for TypeScript.
 
 For colors and live errors in VS Code, right-click `try-app/nava-language.vsix` in the file list and choose **Install Extension VSIX**.
 

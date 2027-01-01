@@ -15,7 +15,9 @@
   "files": [
     "index.js",
     "template",
-    "template-router"
+    "template-router",
+    "template-ts",
+    "template-ts-router"
   ],
   "engines": {
     "node": ">=20.19"

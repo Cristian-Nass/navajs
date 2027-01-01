@@ -1,6 +1,7 @@
 // Makes try-app/ with the create command, using the navajs in this repo instead of npm.
 // npm run try            one page
 // npm run try router     several pages
+// npm run try ts         with TypeScript
 import { execFileSync, execSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

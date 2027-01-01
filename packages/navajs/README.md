@@ -23,6 +23,7 @@ There are no hooks and no dependency arrays. A component runs once, and after th
 
     npm create navajs@latest my-app
     npm create navajs@latest my-app router     with several pages
+    npm create navajs@latest my-app ts         with TypeScript
 
 ## Add it to a Vite project
 
