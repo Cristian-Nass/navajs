@@ -237,6 +237,8 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     const E = (c, o) => { const x = rewrite(c.code, c.pos, o); if (c.kw) facts.push({ x: c, info: x.info }); else x.info.reads.forEach(n => shown.add(n)); last = x.info; return x.code; };
     const body = (c, o) => rewrite(c.code, c.pos, { ...o, expr: false });
     const obj = s => s.startsWith('{') ? `(${s})` : s;
+    // Names in a view that are functions, such as `again` in `failed e, again { }`.
+    const callable = new Set();
     let last; const shown = new Set(), handled = new Set(), L = [], facts = [], fns = new Map();
     const str = (parts, locals) => parts.every(x => typeof x === 'string') ? JSON.stringify(parts.join('')) :
       '() => `' + parts.map(x => typeof x === 'string' ? x.replace(/[`\\]|\$\{/g, '\\$&') : '${' + E(x, { locals, pure: '`view`' }) + '}').join('') + '`';
@@ -248,6 +250,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
         rewrite(v.code + ' = 0', v.pos, { locals }); if (k === 'ref') return `ref: v => { ${c} = v; }`; return `bind: [() => ${c}, v => { ${c} = v; }]`; }
       if (k.startsWith('on')) { const t = v.code.trim();
         const m = /^([\w$]+)\.([\w$]+)$/.exec(t);
+        if (locals.includes(t) && callable.has(t)) return `${key}: () => ${t}()`;
         if (kindOf(t) === 'fn' || (m && !vars.has(m[1]) && !locals.includes(m[1]) && spaces.get(m[1])?.kinds?.[m[2]] === 'fn')) return `${key}: event => ${t}(event)`;
         const b = body(v, { locals: [...locals, 'event'] }); return `${key}: ${b.isAsync ? 'async ' : ''}event => { ${b.code} }`; }
       return `${key}: () => ${obj(E(v, { locals, pure: '`view`' }))}`;
@@ -262,6 +265,13 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
         const rows = kids(n.kids, ind, [...locals, n.as]);
         if (before) borrowed.set(n.as, before); else borrowed.delete(n.as);
         return `$.each(() => ${list}, ${n.as} => ${rows}${n.no ? `, () => ${kids(n.no, ind, locals)}` : ''})`;
+      }
+      if (n.t === 'try') {
+        const names = [n.e, n.again].filter(Boolean), had = callable.has(n.again), yes = kids(n.yes, ind, locals);
+        if (n.again) callable.add(n.again);
+        const no = kids(n.no, ind, [...locals, ...names]);
+        if (n.again && !had) callable.delete(n.again);
+        return `$.attempt(() => ${yes}, ${n.e ? `(error${n.again ? ', ' + n.again : ''}) => { const ${n.e} = error(); return ${no}; }` : `() => ${no}`})`;
       }
       if (n.t === 'when') {
         if (!/^(load|unknown)$/.test(kindOf(n.n))) fail(`\`when\` needs the name of a \`load\`, and \`${n.n}\` is not one.`, n.p);
@@ -381,6 +391,10 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
       const n = { t: 'each', list: l, as, kids: nodesUntil() }, s = i; ws();
       if (/^else\b/.test(src.slice(i))) { i += 4; eat('{'); n.no = nodesUntil(); } else i = s;
       return n; }
+    if (w === 'try') { eat('{'); const r = { t: 'try', yes: nodesUntil() }; ws();
+      if (!/^failed\b/.test(src.slice(i))) fail('`try { }` needs a `failed e { }` block after it.', p);
+      i += 6; ws(); if (src[i] !== '{') { r.e = name('a name for the error'); ws(); if (src[i] === ',') { i++; r.again = name('a name for trying again'); } }
+      eat('{'); r.no = nodesUntil(); return r; }
     if (w === 'else') fail('`else` must come right after the `}` of an `if` or an `each`.', p);
     if (w === 'when') { const n = name('the name of a `load`'), r = { t: 'when', n, p }; eat('{');
       while (ws(), src[i] !== '}') { const q = i, k = word('pending, failed or ready'); if (!/^(pending|failed|ready)$/.test(k)) fail('Only pending, failed and ready are allowed inside `when`.', q);

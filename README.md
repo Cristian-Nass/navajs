@@ -17,7 +17,7 @@ component Counter {
 }
 ```
 
-There are no hooks and no dependency arrays. A component runs once, and after that each value updates its own spot on the page. The runtime is about 3 kB.
+There are no hooks and no dependency arrays. A component runs once, and after that each value updates its own spot on the page. The runtime is about 4 kB.
 
 ## Why
 
@@ -106,6 +106,35 @@ component Tasks(tasks) {
   }
 }
 ```
+
+## When something goes wrong
+
+A component that crashes while it is made is left out, and the rest of the app goes on. During development you see a red box with the error in its place. If something crashes later, the last good content stays. Every error still reaches the console and services such as Sentry.
+
+To show something of your own instead, use `try`:
+
+```
+component Page(data) {
+  view {
+    h1 "Report"
+    try { Chart data={data} }
+    failed e, again {
+      p "The chart could not be shown: {e.message}"
+      button onclick={again} "Try again"
+    }
+  }
+}
+
+component Chart(data) {
+  view { p "{data.total}" }
+}
+```
+
+It catches what happens while showing its content, now or later. Errors in a click belong to the code of the click, and a `load` has its own `failed`.
+
+## Loading without flicker
+
+When something a `load` depends on changes, the old content stays until the new data is there. Only if that takes more than 0.4 seconds does `pending` show. `reload(user)` asks for the same again and keeps the content on the screen the whole time.
 
 ## Share state between components
 

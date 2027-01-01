@@ -182,7 +182,7 @@
           }
         },
         {
-          "match": "\\b(when|failed)\\s+([\\w$]+)(?=\\s*\\{)",
+          "match": "\\b(when|failed)\\s+([\\w$]+(?:\\s*,\\s*[\\w$]+)?)(?=\\s*\\{)",
           "captures": {
             "1": {
               "name": "keyword.control.nava"
@@ -193,7 +193,7 @@
           }
         },
         {
-          "match": "\\b(else|pending|failed|ready)\\b(?=\\s*(\\{|if\\b))",
+          "match": "\\b(else|try|pending|failed|ready)\\b(?=\\s*(\\{|if\\b))",
           "name": "keyword.control.nava"
         },
         {

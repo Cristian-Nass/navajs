@@ -1,5 +1,7 @@
 // ---------- Runtime: signals ----------
 let active = null, owner = null, queue = new Set(), scheduled = false;
+// Inside a `try` block, this takes the errors. Elsewhere it is null.
+let catcher = null, made = 0;
 const RAW = Symbol('raw');
 
 const track = n => { if (active) { n.subs.add(active); active.deps.add(n); } };
@@ -16,17 +18,25 @@ function flush() {
   try {
     while (queue.size) {
       if (++n > 100) { queue.clear(); throw new Error('Infinite loop stopped: these updates keep triggering each other.'); }
-      const batch = [...queue]; queue.clear();
+      // Oldest first: what holds others goes before what is inside it, and may remove it.
+      const batch = [...queue].sort((a, b) => a.order - b.order); queue.clear();
       for (const r of batch) if (!r.dead) r.run();
     }
   } finally { scheduled = false; if (queue.size) { scheduled = true; queueMicrotask(flush); } }
 }
 
+// Tells the console and error services such as Sentry, without stopping the rest of the app.
+function report(e) {
+  if (typeof globalThis.reportError === 'function') globalThis.reportError(e); else setTimeout(() => { throw e; });
+}
+const guard = f => { try { return f(); } catch (e) { report(e); } };
+
 // Everything created inside a scope is disposed together.
 function scope(fn) {
   const o = { items: [] }, prev = owner; owner = o;
-  let value; try { value = untrack(fn); } finally { owner = prev; }
-  return { value, dispose() { for (const f of o.items.splice(0).reverse()) f(); } };
+  const dispose = () => { for (const f of o.items.splice(0).reverse()) f(); };
+  let value; try { value = untrack(fn); } catch (e) { dispose(); throw e; } finally { owner = prev; }
+  return { value, dispose };
 }
 const onDispose = f => { if (owner) owner.items.push(f); };
 
@@ -92,23 +102,26 @@ function state(v, name, source, id) {
   };
 }
 function derived(fn) {
-  let v, dirty = true;
+  let v, dirty = true, error;
   const n = { subs: new Set(), deps: new Set(), mark() { if (!dirty) { dirty = true; notify(n); } } };
   onDispose(() => unlink(n));
   return { get value() {
     track(n);
-    if (dirty) { unlink(n); const a = active; active = n; try { v = fn(); dirty = false; } finally { active = a; } }
+    if (dirty) { unlink(n); const a = active; active = n; try { v = fn(); error = null; } catch (e) { error = { e }; } finally { active = a; dirty = false; } }
+    if (error) throw error.e; // Kept until something it uses changes.
     return v;
   } };
 }
 function effect(fn) {
   let inner = null;
-  const r = { deps: new Set(), dead: false, mark() { schedule(r); }, run() {
-    inner?.dispose(); unlink(r);
-    inner = scope(() => { const a = active; active = r; try { fn(); } finally { active = a; } });
+  const r = { deps: new Set(), dead: false, order: made++, catcher, mark() { schedule(r); }, run(first) {
+    inner?.dispose(); inner = null; unlink(r);
+    const outer = catcher; catcher = r.catcher;
+    try { inner = scope(() => { const a = active; active = r; try { fn(); } finally { active = a; } }); }
+    catch (e) { if (first) throw e; (catcher || report)(e); } finally { catcher = outer; }
   } };
   onDispose(() => { r.dead = true; unlink(r); inner?.dispose(); });
-  r.run();
+  r.run(true);
 }
 
 // ---------- Runtime: one job per word ----------
@@ -121,22 +134,31 @@ function watch(read, run) {
     const now = read(); now.forEach(v => deep(v));
     const same = !first && now.every((v, i) => Object.is(v, old[i]) && (typeof v !== 'object' || v === null));
     const go = !first && !same; first = false; old = now;
-    if (go) untrack(run);
+    if (go) guard(() => untrack(run));
   });
 }
-function connect(start) { effect(() => { const stop = start(); if (stop) onDispose(() => untrack(stop)); }); }
+function connect(start) { effect(() => { const stop = guard(start); if (stop) onDispose(() => guard(() => untrack(stop))); }); }
+// shown is 'pending', 'failed' or 'ready:3'; the number changes when the content must be made again.
+const PATIENCE = 400;
 function load(fn) {
-  const status = state('pending'), data = state(), error = state(), again = state(0);
-  let id = 0;
+  const shown = state('pending'), data = state(), error = state(), again = state(0);
+  let id = 0, round = 0, now = 'pending', refresh = false;
+  const show = s => { shown.value = now = s; };
   effect(() => {
-    again.value; const my = ++id; status.value = 'pending';
+    again.value;
+    const my = ++id, ready = now.startsWith('ready'), same = refresh && ready; refresh = false;
+    let timer;
+    // The old content stays while new data comes, so nothing flickers. If something it depends on
+    // changed and the answer takes long, pending shows. reload() asks for the same again: no pending.
+    if (!ready) show('pending');
+    else if (!same) timer = setTimeout(() => { if (my === id) show('pending'); }, PATIENCE);
     let p; try { p = Promise.resolve(fn()); } catch (e) { p = Promise.reject(e); }
-    p.then(v => { if (my === id) { data.value = v; status.value = 'ready'; } },
-           e => { if (my === id) { error.value = e; status.value = 'failed'; } });
-    onDispose(() => { if (my === id) id++; });
+    p.then(v => { if (my === id) { clearTimeout(timer); data.value = v; if (!same) round++; show('ready:' + round); } },
+           e => { if (my === id) { clearTimeout(timer); error.value = e; show('failed'); } });
+    onDispose(() => { clearTimeout(timer); if (my === id) id++; });
   });
-  return { get value() { return data.value; }, get status() { return status.value; }, get error() { return error.value; },
-    reload() { untrack(() => again.value++); } };
+  return { get value() { return data.value; }, get shown() { return shown.value; }, get error() { return error.value; },
+    reload() { refresh = true; untrack(() => again.value++); } };
 }
 
 // ---------- Runtime: DOM ----------
@@ -230,7 +252,17 @@ function title(v) {
   onDispose(() => { titles.splice(titles.indexOf(mine), 1); show(); });
   return document.createComment('');
 }
-const when = (l, parts) => block(() => l.status, s => parts[s](() => l.error));
+const when = (l, parts) => block(() => l.shown, s => parts[s.split(':')[0]](() => l.error));
+// try { } failed e { }: whatever crashes inside, now or later, shows the second block instead.
+function attempt(render, failed) {
+  const bad = state(null), again = () => { bad.value = null; };
+  return block(() => bad.value, b => {
+    if (b) return failed(() => b.e, again);
+    const outer = catcher; let done = false;
+    catcher = e => { if (done) return; done = true; console.error(e); bad.value = { e }; };
+    try { return render(); } catch (e) { catcher(e); return []; } finally { catcher = outer; }
+  });
+}
 const cond = (test, yes, no) => block(() => !!test(), v => v ? yes() : no ? no() : []);
 function stay(old) {
   const tails = [], prev = [];
@@ -283,10 +315,21 @@ function run(Comp, props, children) {
   return Comp(props, children);
 }
 const slot = children => { const f = document.createDocumentFragment(); if (children) f.append(...children()); return f; };
+// A component that crashes while it is made is left out, and the rest of the app goes on.
 function use(Comp, props = {}, children) {
   const f = document.createDocumentFragment();
-  f.append(...run(Comp, Object.fromEntries(Object.entries(props).map(([k, v]) => [k, derived(v)])), children));
+  const make = () => run(Comp, Object.fromEntries(Object.entries(props).map(([k, v]) => [k, derived(v)])), children);
+  if (catcher) { f.append(...make()); return f; }
+  try { const s = scope(make); onDispose(s.dispose); f.append(...s.value); }
+  catch (e) { report(e); if (hots.size) f.append(crashed(Comp, e)); }
   return f;
+}
+// Development only: a box where the component should have been.
+function crashed(Comp, e) {
+  const box = document.createElement('div');
+  box.setAttribute('style', 'margin:8px 0;padding:10px 14px;border:2px solid #d11d3f;border-radius:8px;background:#fff1f3;color:#7a0f24;font:14px/1.5 system-ui,sans-serif');
+  box.textContent = `${Comp.label?.() || Comp.name} crashed: ${e?.message ?? e}`;
+  return box;
 }
 function mount(Comp, target) {
   const s = scope(() => Comp({})); target.replaceChildren(...s.value);
@@ -315,8 +358,9 @@ function hot(id, Comp) {
       try { const out = run(h.comp, props, children); kept = mine.now; return out; } catch (e) { broken = true; throw e; } finally { instance = outer; }
     })];
   };
+  h.wrapper.label = () => h.comp.name;
   hots.set(id, h);
   return h.wrapper;
 }
 
-export { state, derived, effect, watch, connect, load, text, el, when, cond, each, use, block, title, slot, none, same, search, mount, hot, fresh, sealed };
+export { state, derived, effect, watch, connect, load, text, el, when, attempt, cond, each, use, block, title, slot, none, same, search, mount, hot, fresh, sealed };

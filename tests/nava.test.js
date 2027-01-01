@@ -33,7 +33,7 @@ const type=(e,v)=>{e.value=v;e.dispatchEvent(new d.window.Event('input'))};
   ok('300 random reorders',good);s(); }
  s=run('component Card(title){ state open=true view { section { button onclick={open=!open} "{title}" if {open} { children } } } } component P { state n=1 view { Card title="T{n}" { p "in {n}" button onclick={n+=1} "+" } Card title="empty" } }');
  ok('children',A.textContent==='T1in 1+empty');click('+');await tick();ok('children live',A.textContent==='T2in 2+empty');click('T2');await tick();click('T2');await tick();ok('children toggle',A.textContent==='T2in 2+empty');s();
- try{run('component C { view { p "x" } } component P { view { C { b "lost" } } }');ok('lost children',false)}catch(e){ok('lost children: '+e.message,/children/.test(e.message))}
+ { let e=null;globalThis.reportError=x=>e=x;s=run('component C { view { p "x" } } component P { view { C { b "lost" } i "rest" } }');ok('lost children: '+e?.message,/children/.test(e?.message)&&A.textContent==='rest');s();delete globalThis.reportError; }
  { const v=x=>'component A { state n=0 view { '+x+' } }';err('attr after text',v('h1 "Hi" class="a"'),/h1 class/);err('semicolon',v('h1 "Hi";'),/;/);err('jsx',v('<h1>'),/< >/);err('bare value',v('{n}'),/count/);err('onClick',v('button onClick={n=1} "x"'),/onclick/);err('className',v('p className="x"'),/class/);
  const M=(q)=>{try{const z=N.compile(q,acorn);return z.main+'/'+z.exported}catch(e){return e.message}},C=n=>'component '+n+' { view { p "x" } } ';
  ok('export one',M('export '+C('A')+C('B'))==='A/A');ok('export two',M('export '+C('A')+'export '+C('B'))==='null/A,B');ok('single',M(C('A'))==='A/A');ok('ambiguous: '+M(C('A')+C('B')),/export/.test(M(C('A')+C('B')))); }
