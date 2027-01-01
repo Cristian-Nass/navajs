@@ -199,9 +199,31 @@ component Cart(product) {
 Only `cart.nava` can change `items`. Writing `items = []` or `items.push(product)` in another file is a compile error, so when the cart is wrong, you know where to look.
 
 - `import * as cart from "./cart.nava"` works too: `cart.items`, `cart.add(product)`.
-- An exported `load` is fetched once and shared. Each component that shows it uses `when`.
+- An exported `load` is fetched once and shared. It waits until something on the page needs it. Each component that shows it uses `when`.
 - In a plain `.js` file, read an imported state with `.value`, as in `items.value`.
 - The check follows `each` and `derived`, but not an object you pass on as a prop. A child component can still change such an object with `bind={item.done}`.
+
+## Types
+
+You can write TypeScript types in a `.nava` file. They are optional:
+
+```
+import type { User } from "./user.ts"
+
+type Size = "S" | "M" | "L"
+
+component Card(user: User, size?: Size) {
+  state names: string[] = []
+
+  fn add(name: string): void { names.push(name) }
+
+  view { p "{user.name}" }
+}
+```
+
+For now they only describe: the compiler removes them, and nothing checks them yet. Code that runs, such as `enum`, is not possible; use a type like `Size` above.
+
+To share a type, write `export type` or `export interface`, and import it with the word `type`: `import { type Size, add } from "./shop.nava"`.
 
 ## Pages
 
@@ -270,7 +292,7 @@ Your host must answer unknown addresses with `index.html`. The build also writes
 
 ## What is missing
 
-TypeScript inside `.nava` files, and server rendering.
+Checking of types, and server rendering.
 
 ## What is in this repository
 

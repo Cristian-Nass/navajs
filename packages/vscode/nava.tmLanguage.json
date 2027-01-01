@@ -11,7 +11,7 @@
         "0": {
           "patterns": [
             {
-              "include": "source.js"
+              "include": "source.ts"
             }
           ]
         }
@@ -61,7 +61,7 @@
       ]
     },
     "component": {
-      "begin": "\\b(component)\\s+([A-Za-z_$][\\w$]*)\\s*(?:\\(([^)]*)\\))?\\s*(\\{)",
+      "begin": "\\b(component)\\s+([A-Za-z_$][\\w$]*)\\s*(?:\\(((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*)\\))?\\s*(\\{)",
       "end": "\\}",
       "beginCaptures": {
         "1": {
@@ -71,7 +71,11 @@
           "name": "entity.name.type.class.nava"
         },
         "3": {
-          "name": "variable.parameter.nava"
+          "patterns": [
+            {
+              "include": "#parameters"
+            }
+          ]
         },
         "4": {
           "name": "punctuation.section.block.nava"
@@ -106,7 +110,27 @@
     "js": {
       "patterns": [
         {
-          "match": "(?<![.\\w$])(if|else|for|while|do|return|throw|try|catch|finally|switch|case|break|continue|await|async|const|let|var)\\b(?!\\s*:)",
+          "match": "\\b(for)\\s*(?:await\\s*)?\\(\\s*(const|let|var)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.js"
+            },
+            "2": {
+              "name": "storage.type.ts"
+            }
+          }
+        },
+        {
+          "include": "source.ts#type-alias-declaration"
+        },
+        {
+          "include": "source.ts#interface-declaration"
+        },
+        {
+          "include": "source.ts#var-expr"
+        },
+        {
+          "match": "(?<![.\\w$])(if|else|for|while|do|return|throw|try|catch|finally|switch|case|break|continue|await|async)\\b(?!\\s*:)",
           "name": "keyword.control.js"
         },
         {
@@ -119,13 +143,13 @@
           ]
         },
         {
-          "include": "source.js#comment"
+          "include": "source.ts#comment"
         },
         {
-          "include": "source.js#expression"
+          "include": "source.ts#expression"
         },
         {
-          "include": "source.js"
+          "include": "source.ts"
         }
       ]
     },
@@ -259,7 +283,29 @@
     "member": {
       "patterns": [
         {
-          "begin": "\\b(fn)\\s+([\\w$]+)\\s*\\(([^)]*)\\)\\s*(\\{)",
+          "begin": "\\b(state|derived|load)\\s+([\\w$]+)\\s*(?=:)",
+          "end": "(=)(?![=>])|$",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.nava"
+            },
+            "2": {
+              "name": "variable.other.nava"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "keyword.operator.assignment.nava"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.ts#type-annotation"
+            }
+          ]
+        },
+        {
+          "begin": "\\b(fn)\\s+([\\w$]+)\\s*(<[^()]*>)?\\s*\\(((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*)\\)\\s*(:(?:[^{}]|\\{[^{}]*\\}(?=\\s*[\\[\\]{|&>,]))+)?\\s*(\\{)",
           "end": "\\}",
           "contentName": "meta.embedded.nava",
           "beginCaptures": {
@@ -270,7 +316,25 @@
               "name": "entity.name.function.nava"
             },
             "3": {
-              "name": "variable.parameter.nava"
+              "patterns": [
+                {
+                  "include": "source.ts#type-parameters"
+                }
+              ]
+            },
+            "4": {
+              "patterns": [
+                {
+                  "include": "#parameters"
+                }
+              ]
+            },
+            "5": {
+              "patterns": [
+                {
+                  "include": "source.ts#type-annotation"
+                }
+              ]
             }
           },
           "patterns": [
@@ -348,6 +412,24 @@
         },
         {
           "include": "source.css"
+        }
+      ]
+    },
+    "parameters": {
+      "patterns": [
+        {
+          "match": "([\\w$]+)(\\?)?(?=\\s*(?:[:,=]|$))",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.nava"
+            }
+          }
+        },
+        {
+          "include": "source.ts#type-annotation"
+        },
+        {
+          "include": "source.ts"
         }
       ]
     }

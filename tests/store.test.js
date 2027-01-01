@@ -145,3 +145,18 @@ test('clear errors for files that share', async () => {
   await refuses(c('view { p "x" }'), /allowed outside a component/);
   await refuses(c('export load u = f() fn f() { } export component A { view { p "{u.name}" } }'), /no `when u`/);
 });
+
+test('a shared load waits until something needs it', async () => {
+  globalThis.CALLS = [];
+  const stop = await run({
+    './data.nava': 'state id = 1\nexport load list = get(id)\nexport derived size = list ? list.length : 0\nexport derived other = 5\nexport fn next() { id += 1 }\nexport fn again() { reload(list) }\nfn get(id) { CALLS.push(id); await null; return [id, id] }',
+    './App.nava': `import { list, size, other, next, again } from "./data.nava"
+      component App { state open = false view { p "{other}" button onclick={open = !open} "open" button onclick={next} "next" button onclick={again} "again"
+        if {open} { b "{size}" when list { pending { i "wait" } failed e { i "no" } ready { i "{list[0]}" } } } } }`
+  });
+  await tick(); assert.deepEqual(CALLS, []); click('next'); await tick(); assert.deepEqual(CALLS, []);
+  click('open'); await tick(); assert.deepEqual(CALLS, [2], 'once, with the newest value'); assert.equal(app.querySelector('b').textContent + app.querySelector('i').textContent, '22');
+  click('open'); await tick(); click('open'); await tick(); assert.deepEqual(CALLS, [2], 'kept'); assert.equal(app.querySelector('i').textContent, '2');
+  click('open'); await tick(); click('next'); await tick(); assert.deepEqual(CALLS, [2, 3], 'not stopped with the part that asked first');
+  click('open'); await tick(); assert.equal(app.querySelector('i').textContent, '3'); click('again'); await tick(); assert.deepEqual(CALLS, [2, 3, 3]); stop();
+});

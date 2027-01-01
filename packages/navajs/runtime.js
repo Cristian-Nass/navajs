@@ -112,9 +112,9 @@ function derived(fn) {
     return v;
   } };
 }
-function effect(fn) {
+function effect(fn, order = made++) {
   let inner = null;
-  const r = { deps: new Set(), dead: false, order: made++, catcher, mark() { schedule(r); }, run(first) {
+  const r = { deps: new Set(), dead: false, order, catcher, mark() { schedule(r); }, run(first) {
     inner?.dispose(); inner = null; unlink(r);
     const outer = catcher; catcher = r.catcher;
     try { inner = scope(() => { const a = active; active = r; try { fn(); } finally { active = a; } }); }
@@ -140,11 +140,18 @@ function watch(read, run) {
 function connect(start) { effect(() => { const stop = guard(start); if (stop) onDispose(() => guard(() => untrack(stop))); }); }
 // shown is 'pending', 'failed' or 'ready:3'; the number changes when the content must be made again.
 const PATIENCE = 400;
-function load(fn) {
+// A shared load is `lazy`: it starts when something first needs it, and not when the file is imported.
+function load(fn, lazy) {
   const shown = state('pending'), data = state(), error = state(), again = state(0);
   let id = 0, round = 0, now = 'pending', refresh = false;
   const show = s => { shown.value = now = s; };
-  effect(() => {
+  const home = owner, order = made++; let waiting = lazy;
+  onDispose(() => { waiting = false; });
+  // It belongs to the file it is in, and not to the part of the page that happens to ask first.
+  const start = () => { if (!waiting) return; waiting = false;
+    const was = [owner, active, catcher]; owner = home; active = catcher = null;
+    try { run(); } finally { [owner, active, catcher] = was; } };
+  const run = () => effect(() => {
     again.value;
     const my = ++id, ready = now.startsWith('ready'), same = refresh && ready; refresh = false;
     let timer;
@@ -156,9 +163,10 @@ function load(fn) {
     p.then(v => { if (my === id) { clearTimeout(timer); data.value = v; if (!same) round++; show('ready:' + round); } },
            e => { if (my === id) { clearTimeout(timer); error.value = e; show('failed'); } });
     onDispose(() => { clearTimeout(timer); if (my === id) id++; });
-  });
-  return { get value() { return data.value; }, get shown() { return shown.value; }, get error() { return error.value; },
-    reload() { refresh = true; untrack(() => again.value++); } };
+  }, order);
+  if (!lazy) run();
+  return { get value() { start(); return data.value; }, get shown() { start(); return shown.value; }, get error() { return error.value; },
+    reload() { if (waiting) return start(); refresh = true; untrack(() => again.value++); } };
 }
 
 // ---------- Runtime: DOM ----------

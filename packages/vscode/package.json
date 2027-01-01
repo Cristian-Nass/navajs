@@ -3,7 +3,7 @@
   "displayName": "Nava",
   "description": "Colors, file icon, snippets and live errors for .nava files",
   "publisher": "nava-lang",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.89.0"
@@ -43,7 +43,7 @@
         "scopeName": "source.nava",
         "path": "./nava.tmLanguage.json",
         "embeddedLanguages": {
-          "meta.embedded.nava": "javascript",
+          "meta.embedded.nava": "typescript",
           "meta.embedded.css.nava": "css"
         }
       }

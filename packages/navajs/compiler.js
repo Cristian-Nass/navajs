@@ -1,9 +1,10 @@
 import * as acorn from 'acorn';
 import { mark as markAt, unmark } from './maps.js';
 import { markFor, scopeCss } from './styles.js';
+import { declaration, expressionEnd, parametersEnd, typeEnd, withoutTypes } from './types.js';
 
 // ---------- Compiler ----------
-class NavaError extends Error { constructor(m, pos) { super(m); this.pos = pos; } }
+class NavaError extends Error { constructor(m, pos) { super(m); this.pos = pos; this.name = 'NavaError'; } }
 const VOID = /^(area|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
 
 const IMPORT = /^import\s*(?:([\w$*\s{},]+?)\s*from\s*)?(["'])([^"'\n]+)\2;?/;
@@ -64,8 +65,11 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
   // the ones imported from other .nava files (those have `from`, and only that file may change them).
   const globals = new Map(), spaces = new Map(), top = [], shared = [], units = [];
   for (let m; ws(), m = IMPORT.exec(src.slice(i));) {
-    const at = i; i += m[0].length; imports.push(m[0].replace(/;?$/, ';'));
-    for (const q of js(() => acorn.parse(m[0], { ...opts, sourceType: 'module' }), at).body[0].specifiers) {
+    const at = i; i += m[0].length;
+    if (/^type\s+(?!from\b)|^type\s*\{/.test(m[1] || '')) continue; // import type { User } from "./user.ts"
+    const line = m[0].replace(/(?<=[{,]\s*)type\s+(?!as\b)[\w$]+(?:\s+as\s+[\w$]+)?\s*,?/g, t => ' '.repeat(t.length));
+    imports.push(line.replace(/;?$/, ';'));
+    for (const q of js(() => acorn.parse(line, { ...opts, sourceType: 'module' }), at).body[0].specifiers) {
       const local = q.local.name, from = m[3], p = at + q.start;
       if (known.has(local)) fail(`\`${local}\` is already defined.`, p);
       known.add(local);
@@ -75,18 +79,22 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
       const wanted = q.type === 'ImportDefaultSpecifier' ? 'default' : q.imported.name;
       if (kinds && !kinds[wanted]) fail(wanted === 'default' ? `${from} has no default export. Import by name: \`import { ${local} } from "${from}"\`` : `\`${wanted}\` is not exported by ${from}.`, p);
       const kind = kinds ? kinds[wanted] : wanted === 'default' || /^[A-Z]/.test(wanted) ? 'component' : 'unknown';
+      if (kind === 'type') fail(`\`${wanted}\` is a type. Write \`import { type ${wanted} } from "${from}"\`.`, p);
       if (kind !== 'component') globals.set(local, { kind, from });
     }
   }
   ws(); if (i >= src.length) fail('Start with `component Name { ... }`.');
   // Everything is read first and compiled after, so the order in a file does not matter.
   let style = null;
+  const types = [];
   while (ws(), i < src.length) {
     const p = i; let w = word('`component`');
     const isExport = w === 'export'; if (isExport) w = word('`component`');
     if (w === 'component') { const u = component(); if (known.has(u.cname)) fail(`\`${u.cname}\` is already defined.`, p); names.push(u.cname); starts.push(p); known.add(u.cname); units.push(u); if (isExport) exported.push(u.cname); continue; }
     if (w === 'style' && !isExport) { if (style) fail('A file can have one `style` block. Put the CSS together.', p); style = cssBlock(); continue; }
-    if (!MEMBER.test(w)) fail('Only `import` (at the top), `component`, `state`, `derived`, `load`, `watch`, `connect`, `fn` and `style` are allowed outside a component.', p);
+    if (/^(type|interface)$/.test(w)) { const d = js(() => declaration(src, i - w.length), 0); i = d.end; if (isExport) types.push(d.name); continue; }
+    if (w === 'enum') fail('Nava has no `enum`. Use a type such as `type Size = "S" | "M"`, or an object.', p);
+    if (!MEMBER.test(w)) fail('Only `import` (at the top), `component`, `state`, `derived`, `load`, `watch`, `connect`, `fn`, `type` and `style` are allowed outside a component.', p);
     if (isExport && /^(watch|connect)$/.test(w)) fail(`A \`${w}\` has no name, so it cannot be exported.`, p);
     member(w, p, top, (n, kind, q) => { if (known.has(n)) fail(`\`${n}\` is already defined.`, q); known.add(n); globals.set(n, { kind }); if (isExport) shared.push(n); });
   }
@@ -95,7 +103,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     if (names.length > 1 && !loose) fail('This file has several components. Write `export` before the one other files should get.', starts.at(-1));
     exported.push(names.at(-1));
   }
-  if (!names.length && !shared.length) fail('Nothing in this file is exported. Write `export` before what other files should get.', top[0]?.p ?? 0);
+  if (!names.length && !shared.length && !types.length) fail('Nothing in this file is exported. Write `export` before what other files should get.', top[0]?.p ?? 0);
 
   const mark = style && markFor(id || src), css = style && scopeCss(style.code, mark, (m, at) => fail(m, style.pos + at));
   if (only === 'css') return { css };
@@ -112,7 +120,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
   }
   const main = exported.length === 1 ? exported[0] : null;
   // What other files need to know about each export.
-  const kinds = Object.fromEntries([...exported.map(n => [n, 'component']), ...shared.map(n => [n, globals.get(n).kind]), ...(main ? [['default', 'component']] : [])]);
+  const kinds = Object.fromEntries([...types.map(n => [n, 'type']), ...exported.map(n => [n, 'component']), ...shared.map(n => [n, globals.get(n).kind]), ...(main ? [['default', 'component']] : [])]);
   // A project gets its CSS from the Vite plugin. Where there is none, such as a playground, the code brings it.
   if (css && loose) out.unshift(`$.css(${JSON.stringify(mark)}, ${JSON.stringify(css)});`);
   return { code: out.join('\n\n'), main, names, exported, shared, kinds, imports, css };
@@ -129,16 +137,25 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     }
   }
 
+  // ` : Type`, if there is one. It is skipped.
+  function type() { ws(); if (src[i] === ':') i = js(() => typeEnd(src, i), 0); }
+  // The names in `(a, b: string)`, with their places. `plain` is the same list without types.
+  function parameters({ code, pos }) {
+    const at = p => pos + p - 1, plain = js(() => withoutTypes(`(${code}) => 0`, true, opts, (m, p) => fail(m, at(p))), at);
+    return { plain: plain.slice(1, 1 + code.length), list: js(() => acorn.parseExpressionAt(plain, 0, opts), at).params.map(n => ({ n, pos: at(n.start) })) };
+  }
+
   // state, derived, load, fn, watch or connect: the same inside and outside a component.
   function member(kw, p, items, declare) {
     if (kw === 'state' || kw === 'derived' || kw === 'load') {
-      const np = (ws(), i), n = name('a name'); eat('='); ws(); const s = i;
-      const node = js(() => acorn.parseExpressionAt(src, i, opts), 0); i = node.end;
+      const np = (ws(), i), n = name('a name'); type(); eat('='); ws(); const s = i;
+      i = js(() => expressionEnd(src, i, opts), 0);
       while (src[i] === ')' ) i++;
       declare(n, kw, np); items.push({ kw, n, p, code: src.slice(s, i), pos: s });
       inline(); if (src[i] === ';') i++;
     } else if (kw === 'fn') {
-      const np = (ws(), i), n = name('a function name'), a = pair('(', ')'), b = pair('{', '}');
+      const np = (ws(), i), n = name('a function name'); if (src[i] === '<') i = js(() => parametersEnd(src, i), 0);
+      const a = pair('(', ')'); type(); const b = pair('{', '}');
       declare(n, 'fn', np); items.push({ kw, n, p, a, b });
     } else if (kw === 'watch') {
       const names = []; do { ws(); const q = i; names.push({ n: name('the name of a value'), p: q }); ws(); } while (src[i] === ',' && ++i);
@@ -151,7 +168,9 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     if (!/^[A-Z]/.test(cname)) fail('A component name must start with a capital letter.', at - cname.length);
     const declare = (n, kind, p) => { if (n === 'children') fail('`children` is a reserved name.', p); if (vars.has(n)) fail(`\`${n}\` is already defined.`, p); vars.set(n, kind); };
     let props = [];
-    ws(); if (src[i] === '(') { const q = pair('(', ')'); props = q.code.split(',').map(s => s.trim()).filter(Boolean); props.forEach(n => declare(n, 'prop', q.pos)); }
+    ws(); if (src[i] === '(') { props = parameters(pair('(', ')')).list.map(({ n, pos }) => {
+      if (n.type !== 'Identifier') fail('A prop is only a name, such as `Card(title, price)`.', pos);
+      declare(n.name, 'prop', pos); return n.name; }); }
     eat('{');
     // First pass collects names, so order inside a component does not matter.
     while (ws(), src[i] !== '}') {
@@ -159,6 +178,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
       const p = i, kw = word('a Nava keyword');
       if (MEMBER.test(kw)) member(kw, p, items, declare);
       else if (kw === 'view') { if (items.some(x => x.kw === 'view')) fail('A component can have only one `view`.', p); items.push({ kw, p, tree: (eat('{'), nodesUntil()) }); }
+      else if (/^(type|interface)$/.test(kw)) fail(`Write \`${kw}\` outside the component, in the same file.`, p);
       else if (kw === 'style') fail('Write `style { }` outside the component, in the same file.', p);
       else fail(`Unknown word \`${kw}\`. Use state, derived, load, watch, connect, fn or view.`, p);
     }
@@ -183,6 +203,7 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
     const reactive = n => /^(state|derived|load|prop)$/.test(kindOf(n));
     // Scope-aware rewrite: count -> count.value, unless a local name shadows it.
     function rewrite(code, pos, { at = p => pos + p, locals = [], pure = '', expr = true, watched = [] } = {}) {
+      code = js(() => withoutTypes(code, expr, opts, (m, p) => fail(m, at(p))), at);
       const tokens = [], own = { ...opts, onToken: marks ? tokens : undefined };
       const ast = js(() => {
         if (!expr) return acorn.parse(code, own);
@@ -378,10 +399,10 @@ function compile(src, { dev = false, loose = false, id = '', modules = {}, route
       const put = line => L.push(here(x.p) + line);
       if (x.kw === 'state') put(`const ${x.n} = $.state(${E(x)}${dev ? `, ${JSON.stringify(x.n)}, ${JSON.stringify(x.code.trim())}${items === top ? `, ${JSON.stringify(id)}` : ''}` : ''});`);
       if (x.kw === 'derived') { put(`const ${x.n} = $.derived(() => ${obj(E(x, { pure: '`derived`' }))});`); const from = lender(last.reads); if (from) borrowed.set(x.n, from); }
-      if (x.kw === 'load') put(`const ${x.n} = $.load(() => ${obj(E(x, { pure: '`load`' }))});`);
-      if (x.kw === 'fn') { const ps = js(() => [...acorn.parseExpressionAt(`(${x.a.code}) => 0`, 0, opts).params], x.a.pos), nm = [];
-        (function f(n) { if (!n || typeof n !== 'object') return; if (n.type === 'Identifier') nm.push(n.name); for (const k in n) if (k !== 'right') f(n[k]); })(ps);
-        const b = body(x.b, { locals: nm }); fns.set(x.n, b.info); put(`${b.isAsync ? 'async ' : ''}function ${x.n}(${x.a.code}) { ${b.code} }`); }
+      if (x.kw === 'load') put(`const ${x.n} = $.load(() => ${obj(E(x, { pure: '`load`' }))}${items === top ? ', true' : ''});`);
+      if (x.kw === 'fn') { const ps = parameters(x.a), nm = [];
+        (function f(n) { if (!n || typeof n !== 'object') return; if (n.type === 'Identifier') nm.push(n.name); for (const k in n) if (k !== 'right') f(n[k]); })(ps.list.map(q => q.n));
+        const b = body(x.b, { locals: nm }); fns.set(x.n, b.info); put(`${b.isAsync ? 'async ' : ''}function ${x.n}(${ps.plain.trim()}) { ${b.code} }`); }
       if (x.kw === 'watch') { x.names.forEach(q => { if (!reactive(q.n) && kindOf(q.n) !== 'unknown') fail(`\`${q.n}\` is not a state, derived, load or prop.`, q.p); });
         const b = body(x.b, { watched: x.names.map(q => q.n) }); facts.push({ x, info: b.info });
         put(`$.watch(() => [${x.names.map(q => q.n + '.value').join(', ')}], ${b.isAsync ? 'async ' : ''}() => { ${b.code} });`); }

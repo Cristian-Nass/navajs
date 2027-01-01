@@ -13,7 +13,7 @@ export interface CompileResult {
   /** Exported state, derived, load and fn that live outside components. */
   shared: string[];
   /** What each export is, such as { items: 'state', add: 'fn' }. */
-  kinds: Record<string, 'component' | 'state' | 'derived' | 'load' | 'fn'>;
+  kinds: Record<string, 'type' | 'component' | 'state' | 'derived' | 'load' | 'fn'>;
   imports: string[];
   /** The `style` block, made to match only this file's elements. */
   css: string | null;

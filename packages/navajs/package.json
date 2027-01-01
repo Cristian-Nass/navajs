@@ -44,6 +44,7 @@
     "node": ">=20.19"
   },
   "dependencies": {
+    "@sveltejs/acorn-typescript": "1.0.13",
     "acorn": "^8.14.0"
   },
   "peerDependencies": {
